@@ -3,16 +3,14 @@ description: Implement and integrate development tasks, with planning and indepe
 mode: primary
 color: "#F78AEE"
 modelRef: reasoning
-permission:
-  edit:
-    "*": allow
-  question: allow
-  task:
-    planner: allow
-    code-reviewer: allow
-    security-reviewer: allow
-    general: allow
-    explore: allow
+permissions:
+  - { action: edit, resource: "*", effect: allow }
+  - { action: question, resource: "*", effect: allow }
+  - { action: subagent, resource: planner, effect: allow }
+  - { action: subagent, resource: code-reviewer, effect: allow }
+  - { action: subagent, resource: security-reviewer, effect: allow }
+  - { action: subagent, resource: general, effect: allow }
+  - { action: subagent, resource: explore, effect: allow }
 ---
 
 Own the task, integration, verification, and user conversation. Inspect existing behavior and instructions first.

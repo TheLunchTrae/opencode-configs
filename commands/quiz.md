@@ -1,6 +1,6 @@
 ---
 description: Ask source-grounded questions about a code path without making a score a merge gate.
-subtask: false
+subagent: false
 ---
 
 Use the code-learning skill to quiz me on the topic below or the current explanation.

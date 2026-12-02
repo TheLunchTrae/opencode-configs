@@ -1,6 +1,6 @@
 ---
 description: Initialize or refresh work-project standards from KrishRVH/standards.
-subtask: false
+subagent: false
 ---
 
 Initialize or refresh standards for the current work project:

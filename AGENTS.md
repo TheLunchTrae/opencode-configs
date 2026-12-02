@@ -155,7 +155,7 @@ Names can differ between hosts; the names below identify the corresponding OpenC
 | Read files or list directories | `read` | `cat`, `head`, `tail`, `less`, `ls`, `dir` |
 | Find file paths | `glob` | `find`, `ls -R`, `dir /s` |
 | Search file contents | `grep` | Shell `grep`, `rg`, `ag`, `findstr`, `Select-String` |
-| Create or modify files | `write`, `edit`, `apply_patch` | `sed`, `awk`, `tee`, `>`, `>>` |
+| Create or modify files | `write`, `edit`, `patch` | `sed`, `awk`, `tee`, `>`, `>>` |
 | Retrieve web information | `webfetch`, `websearch` | `curl`, `wget`, `Invoke-WebRequest` |
 
 The table gives examples, not an exhaustive list; the restriction applies to the operation, not just the command name.

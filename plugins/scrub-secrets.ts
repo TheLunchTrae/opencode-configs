@@ -1,9 +1,8 @@
-import type { Plugin, PluginInput } from '@opencode-ai/plugin';
+import { Plugin } from '@opencode/plugin';
+import { Error as ToolError } from '@opencode/plugin/promise/tool';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isBlockedPath } from '../extensions/security/secret-paths.ts';
-
-type Client = PluginInput['client'];
 
 // Variable names whose values are treated as credentials. Delimited words avoid names such as TOKENIZERS_PARALLELISM.
 const SECRET_NAME =
@@ -27,6 +26,10 @@ const isBinaryPayload = (value: object, key: string, item: unknown, context: Res
     return false;
   }
   const type: unknown = Reflect.get(value, 'type');
+  // Tool results carry attached files as { type: 'file', uri, mime } content, where the uri can be a data URL.
+  if (context === 'content' && key === 'uri') {
+    return type === 'file' && typeof Reflect.get(value, 'mime') === 'string' && item.startsWith('data:');
+  }
   if (context === 'content' && key === 'data') {
     return (type === 'image' || type === 'audio') && typeof Reflect.get(value, 'mimeType') === 'string';
   }
@@ -218,22 +221,7 @@ const hasUrlPassword = (value: string): boolean => {
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const notify = (client: Client, kinds: ReadonlySet<string>, tool: string): void => {
-  void client.tui
-    .showToast({
-      body: {
-        title: 'scrub-secrets',
-        message: `Redacted ${[...kinds].join(', ')} from ${tool} output`,
-        variant: 'warning',
-      },
-    })
-    .catch(() => {
-      // toast surface unavailable (headless run, server down) — redaction already applied
-    });
-};
-
-// eslint-disable-next-line @typescript-eslint/require-await -- OpenCode's plugin factory requires a Promise result.
-export const ScrubSecretsPlugin: Plugin = async ({ client }) => {
+const createScrubber = () => {
   // OPENCODE_SCRUB_ENV_ALLOW names variables that shell commands still need, separated by commas.
   const allowed = new Set(
     (process.env.OPENCODE_SCRUB_ENV_ALLOW ?? '')
@@ -284,8 +272,10 @@ export const ScrubSecretsPlugin: Plugin = async ({ client }) => {
     return result;
   };
 
-  // Built-in tools return { output, metadata }; MCP tools return { content: [...] }; failed subtasks return nothing.
-  // Every string in the result is redacted in place, except encoded binary payloads.
+  // Tool results hold { output, content, metadata }; content is a string or a list of text and file parts.
+  // Every string in the result is redacted in a copy, except encoded binary payloads. Plain objects and arrays are
+  // copied because the host can share or freeze the original result; other objects keep their prototype and are
+  // returned unchanged.
   const walk = (value: unknown, kinds: Set<string>, depth: number, context: ResultContext): unknown => {
     if (typeof value === 'string') {
       return redact(value, kinds);
@@ -294,13 +284,17 @@ export const ScrubSecretsPlugin: Plugin = async ({ client }) => {
       return value;
     }
     if (Array.isArray(value)) {
-      for (let index = 0; index < value.length; index++) {
-        value[index] = walk(value[index], kinds, depth + 1, context);
-      }
+      return value.map((item: unknown) => walk(item, kinds, depth + 1, context));
+    }
+    const prototype: unknown = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) {
       return value;
     }
+    const copy: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
-      if (!isBinaryPayload(value, key, item, context)) {
+      if (isBinaryPayload(value, key, item, context)) {
+        copy[key] = item;
+      } else {
         let childContext: ResultContext = 'ordinary';
         if (context === 'result' && Array.isArray(item)) {
           if (key === 'content') {
@@ -311,31 +305,38 @@ export const ScrubSecretsPlugin: Plugin = async ({ client }) => {
         } else if (context === 'content' && Reflect.get(value, 'type') === 'resource' && key === 'resource') {
           childContext = 'resource';
         }
-        Reflect.set(value, key, walk(item, kinds, depth + 1, childContext));
+        copy[key] = walk(item, kinds, depth + 1, childContext);
       }
     }
-    return value;
+    return copy;
   };
 
-  return {
-    // The host merges this result over its own environment, so a blank value is the only available removal.
-    // Terminal panels call the hook without a session or tool call; their output is not sent to the model.
-    // eslint-disable-next-line @typescript-eslint/require-await -- The hook contract returns a Promise.
-    'shell.env': async (input, output) => {
-      if (input.sessionID === undefined && input.callID === undefined) {
+  return { secretNames, redact, walk };
+};
+
+export default Plugin.define({
+  id: 'scrub-secrets',
+  async setup(context) {
+    const { secretNames, redact, walk } = createScrubber();
+    // An undefined value removes the variable from the command's environment.
+    await context.shell.hook('create.before', (event) => {
+      for (const name of secretNames) {
+        event.env[name] = undefined;
+      }
+    });
+    await context.tool.hook('execute.after', (event) => {
+      if (event.status === 'completed') {
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- walk keeps the result's structure.
+        event.result = walk(event.result, new Set(), 0, 'result') as typeof event.result;
         return;
       }
-      for (const name of secretNames) {
-        output.env[name] = '';
-      }
-    },
-    // eslint-disable-next-line @typescript-eslint/require-await -- The hook contract returns a Promise.
-    'tool.execute.after': async (input, output: unknown) => {
       const kinds = new Set<string>();
-      walk(output, kinds, 0, 'result');
+      const message = redact(event.error.message, kinds);
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- walk keeps the metadata's structure.
+      const metadata = walk(event.error.metadata, kinds, 0, 'ordinary') as typeof event.error.metadata;
       if (kinds.size > 0) {
-        notify(client, kinds, input.tool);
+        event.error = new ToolError({ message, metadata });
       }
-    },
-  };
-};
+    });
+  },
+});

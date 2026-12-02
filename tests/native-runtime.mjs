@@ -13,8 +13,16 @@ export function selectVersion(versions, range, mode) {
   return version;
 }
 
+/** Extracts the version from `opencode --version` output such as `opencode v2.4.3`. */
+export function parseVersionOutput(output) {
+  return output
+    .trim()
+    .replace(/^opencode\s+/, '')
+    .replace(/^v/, '');
+}
+
 export function verifyVersion(output, expected, range) {
-  const actual = output.trim();
+  const actual = parseVersionOutput(output);
   assert.ok(
     valid(actual) !== null && actual === expected && satisfies(actual, range),
     `Native OpenCode ${actual} does not match selected ${expected} in ${range}`,
@@ -26,7 +34,7 @@ export async function withNativeRuntime(mode, action) {
   const range = manifest.engines.opencode;
   assert.equal(process.arch, 'x64', 'Native test installation requires x64');
   assert.ok(['linux', 'win32'].includes(process.platform), 'Native tests support Linux and Windows');
-  const nativePackage = process.platform === 'win32' ? 'opencode-windows-x64' : 'opencode-linux-x64';
+  const nativePackage = process.platform === 'win32' ? '@opencode/cli-windows-x64' : '@opencode/cli-linux-x64';
   const root = await mkdtemp(join(tmpdir(), 'opencode-native-runtime-'));
   const npmCli = process.env.npm_execpath;
   assert.ok(npmCli !== undefined, 'Run native tests through npm');
@@ -52,7 +60,7 @@ export async function withNativeRuntime(mode, action) {
     return result.stdout;
   };
   try {
-    const versions = JSON.parse(run(process.execPath, [npmCli, 'view', 'opencode-ai', 'versions', '--json']));
+    const versions = JSON.parse(run(process.execPath, [npmCli, 'view', '@opencode/cli', 'versions', '--json']));
     const version = selectVersion(versions, range, mode);
     console.log(`Native OpenCode: selected ${version} (${mode}, supported ${range})`);
     run(

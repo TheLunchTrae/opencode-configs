@@ -1,7 +1,7 @@
 ---
 description: Audit existing unit and end-to-end tests for a feature, module, directory, or current task.
 agent: code-reviewer
-subtask: true
+subagent: true
 ---
 
 Perform a read-only audit with the `test-audit` skill. Do not delegate or execute commands.

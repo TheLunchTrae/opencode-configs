@@ -3,9 +3,9 @@ description: Fresh read-only review of code, designs, or test suites for correct
 mode: subagent
 color: "#EEF78A"
 modelRef: reasoning
-permission:
-  github_*: deny
-  playwright_*: deny
+permissions:
+  - { action: github_*, resource: "*", effect: deny }
+  - { action: playwright_*, resource: "*", effect: deny }
 ---
 
 {{include:review-guidance.md}}

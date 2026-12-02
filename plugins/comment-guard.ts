@@ -1,8 +1,8 @@
-import type { Plugin } from '@opencode-ai/plugin';
+import { Plugin } from '@opencode/plugin';
 import { readFile } from 'node:fs/promises';
 import { basename, extname, resolve } from 'node:path';
 
-// Blocks edit, write, and apply_patch calls that add code comments describing the conversation, the prompt,
+// Blocks edit, write, and patch calls that add code comments describing the conversation, the prompt,
 // or earlier iterations. Only added comment lines are checked; code, string literals, and prose files
 // (Markdown, plain text) are ignored. Detection is heuristic: it follows common line, block, trailing, and
 // Python docstring syntaxes, not a full parser for each language.
@@ -459,7 +459,7 @@ const collectChanges = async (
     }
     case 'edit':
       return [markAdded(path, asString(args.newString), asString(args.oldString))];
-    case 'apply_patch':
+    case 'patch':
       return parsePatch(asString(args.patchText));
     default:
       return [];
@@ -510,19 +510,20 @@ const formatError = (findings: Finding[], mode: Mode): string => {
   return `blocked by comment-guard plugin: ${shown}${more}. ${rule}`;
 };
 
-// eslint-disable-next-line @typescript-eslint/require-await -- OpenCode's plugin factory requires a Promise result.
-export const CommentGuardPlugin: Plugin = async ({ directory }) => ({
-  'tool.execute.before': async (input, output) => {
-    const mode = readMode();
-    if (mode === 'off') {
-      return;
-    }
-    const rawArgs: unknown = output.args;
-    const args = isRecord(rawArgs) ? rawArgs : {};
-    const changes = await collectChanges(input.tool.toLowerCase(), args, directory);
-    const findings = findBlockedComments(changes, mode);
-    if (findings.length > 0) {
-      throw new Error(formatError(findings, mode));
-    }
+export default Plugin.define({
+  id: 'comment-guard',
+  async setup(context) {
+    await context.tool.hook('execute.before', async (event) => {
+      const mode = readMode();
+      if (mode === 'off') {
+        return;
+      }
+      const args = isRecord(event.input) ? event.input : {};
+      const changes = await collectChanges(event.tool.toLowerCase(), args, context.location.directory);
+      const findings = findBlockedComments(changes, mode);
+      if (findings.length > 0) {
+        throw new Error(formatError(findings, mode));
+      }
+    });
   },
 });

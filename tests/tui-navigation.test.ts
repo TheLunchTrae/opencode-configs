@@ -1,180 +1,95 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type {
-  TuiDialogAlertProps,
-  TuiDialogConfirmProps,
-  TuiDialogPromptProps,
-  TuiDialogSelectProps,
-  TuiPluginApi,
-} from '@opencode-ai/plugin/tui';
 import { dialogNavigation } from '../extensions/tui/navigation.ts';
+import { fakeTui } from './tui-context.ts';
 
-type Dialog = TuiDialogSelectProps<string> | TuiDialogAlertProps | TuiDialogConfirmProps | TuiDialogPromptProps;
+const titled = (title: string) => (dialog: { options: { title?: string } }) => dialog.options.title === title;
 
-function harness() {
-  let current: Dialog | undefined;
-  let closed: (() => void) | undefined;
-  const controller = new AbortController();
-  const render = (props: Dialog) => {
-    current = props;
-  };
-  const api = {
-    lifecycle: { signal: controller.signal },
-    client: {},
-    route: { current: { name: 'session', params: { sessionID: 'first' } } },
-    ui: {
-      DialogSelect: render,
-      DialogAlert: render,
-      DialogConfirm: render,
-      DialogPrompt: render,
-      dialog: {
-        get open() {
-          return current !== undefined;
-        },
-        replace: (next: () => void, onClose?: () => void) => {
-          closed?.();
-          closed = onClose;
-          next();
-        },
-        // V1 invokes onClose before removing the current dialog.
-        clear: () => {
-          closed?.();
-          closed = undefined;
-          current = undefined;
-        },
-      },
-    },
-  } as unknown as TuiPluginApi;
-  return {
-    api,
-    navigation: dialogNavigation(api),
-    controller,
-    get current() {
-      return current;
-    },
-    async escape() {
-      api.ui.dialog.clear();
-      await Promise.resolve();
-    },
-  };
-}
-
-test('closing the panel clears every frame without restoring a parent', async () => {
-  const view = harness();
-  const nav = view.navigation;
-  nav.menu({ title: 'Bookmarks', options: [] }, true);
-  nav.menu({ title: 'Bookmark', options: [] });
-  nav.alert({ title: 'Prompt', message: 'Saved note' });
-  assert.equal(nav.canGoBack, true);
-  nav.close();
-  await Promise.resolve();
-  assert.equal(view.current, undefined);
-  assert.equal(nav.canGoBack, false);
-  nav.menu({ title: 'Bookmarks reopened', options: [] }, true);
-  await view.escape();
-  assert.equal(view.current, undefined);
-});
-
-test("nested menus offer Back and restore the parent's selection and live options", async () => {
-  const view = harness();
-  const nav = view.navigation;
-  let title = 'Before';
-  nav.menu(
-    {
-      title: 'Root',
-      get options() {
-        return [{ title, value: 'item' }];
-      },
-      onSelect: () => nav.menu({ title: 'Child', options: [] }),
-    },
-    true,
+test('Escape in a child view returns to the parent with the last selection', async () => {
+  const tui = fakeTui();
+  const view = dialogNavigation(tui.context);
+  const done = view.menu('Root', [
+    { title: 'First', value: 'first' },
+    { title: 'Child', value: 'child', run: () => view.menu('Child', [{ title: 'Leaf', value: 'leaf' }]) },
+  ]);
+  await tui.waitFor(titled('Root'));
+  tui.answer('child');
+  await tui.waitFor(titled('Child'));
+  tui.answer();
+  const root = await tui.waitFor(titled('Root'));
+  assert.equal(root.options.current, 'child');
+  assert.deepEqual(
+    root.options.options?.map((option) => option.value),
+    ['first', 'child'],
   );
-  const root = view.current as TuiDialogSelectProps<string>;
-  assert.equal(root.options.length, 1);
-  root.onSelect!(root.options[0]);
-  const child = view.current as TuiDialogSelectProps<string>;
-  assert.equal(child.options.at(-1)?.title, '← Back');
-  title = 'After';
-  child.onSelect!(child.options.at(-1)!);
-  assert.equal(view.current?.title, 'Root');
-  assert.equal((view.current as TuiDialogSelectProps<string>).current, 'item');
-  assert.equal((view.current as TuiDialogSelectProps<string>).options[0].title, 'After');
-  await view.escape();
-  assert.equal(view.current, undefined);
-  assert.equal(nav.canGoBack, false);
+  tui.answer();
+  await done;
+  assert.equal(tui.open, undefined);
 });
 
-test('Escape and native OK return through prompts and alerts without repeating actions', async () => {
-  const view = harness();
-  const nav = view.navigation;
-  let submitted = 0;
-  nav.menu({ title: 'Root', options: [] }, true);
-  nav.prompt({
-    title: 'Label',
-    value: '',
-    onConfirm: () => {
-      submitted++;
-      nav.alert({ title: 'Preview', message: 'Review' });
+test('items without an action reopen the same view, and item lists can be recomputed', async () => {
+  const tui = fakeTui();
+  const view = dialogNavigation(tui.context);
+  let count = 0;
+  const done = view.menu('Counter', () => [
+    {
+      title: `Count ${count}`,
+      value: 'count',
+      run: () => {
+        count++;
+      },
     },
-  });
-  (view.current as TuiDialogPromptProps).onConfirm!('Remember this');
-  assert.equal(view.current?.title, 'Preview');
-  (view.current as TuiDialogAlertProps).onConfirm?.();
-  await view.escape();
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Escape can replace or clear the captured dialog.
-  assert.equal(view.current?.title, 'Label');
-  assert.equal((view.current as TuiDialogPromptProps).value, 'Remember this');
-  await view.escape();
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Escape can replace or clear the captured dialog.
-  assert.equal(view.current?.title, 'Root');
-  assert.equal(submitted, 1);
+    { title: 'Note', value: 'note' },
+  ]);
+  await tui.waitFor(titled('Counter'));
+  tui.answer('count');
+  const next = await tui.waitFor((dialog) => dialog.options.options?.[0]?.title === 'Count 1');
+  assert.equal(next.options.current, 'count');
+  tui.answer('note');
+  await tui.waitFor((dialog) => dialog.options.current === 'note');
+  tui.answer();
+  await done;
 });
 
-test('a deferred confirmation can replace navigation without the native clear erasing its result', async () => {
-  const view = harness();
-  const nav = view.navigation;
-  const deferred: Promise<void>[] = [];
-  nav.menu({ title: 'Root', options: [] }, true);
-  nav.confirm({
-    title: 'Save?',
-    message: 'Review',
-    onConfirm: () => {
-      deferred.push(Promise.resolve().then(() => nav.menu({ title: 'Saved', options: [] }, true)));
-    },
-  });
-  (view.current as TuiDialogConfirmProps).onConfirm!();
-  await view.escape();
-  await Promise.all(deferred);
-  assert.equal(view.current?.title, 'Saved');
-  assert.equal(nav.canGoBack, false);
-  await view.escape();
-  assert.equal(view.current, undefined);
+test('a reset closes older views so they do not reopen after the new root view closes', async () => {
+  const tui = fakeTui();
+  const view = dialogNavigation(tui.context);
+  const old = view.menu('Old root', [
+    { title: 'Child', value: 'child', run: () => view.menu('Old child', [{ title: 'Leaf', value: 'leaf' }]) },
+  ]);
+  await tui.waitFor(titled('Old root'));
+  tui.answer('child');
+  await tui.waitFor(titled('Old child'));
+  view.reset();
+  const fresh = view.menu('New root', [{ title: 'Item', value: 'item' }]);
+  await tui.waitFor(titled('New root'));
+  await old;
+  assert.equal(tui.open?.options.title, 'New root');
+  tui.answer();
+  await fresh;
+  assert.equal(tui.open, undefined);
 });
 
-test('closing a panel never resurrects parents after another dialog, route, client, or lifecycle takes over', async () => {
-  for (const change of ['dialog', 'route', 'client', 'abort', 'close'] as const) {
-    const view = harness();
-    const nav = view.navigation;
-    nav.menu({ title: 'Root', options: [] }, true);
-    nav.alert({ title: 'Child', message: 'Details' });
-    view.api.ui.dialog.clear();
-    if (change === 'dialog') {
-      view.api.ui.dialog.replace(() => view.api.ui.DialogAlert({ title: 'Other', message: '' }));
-    }
-    if (change === 'route' && view.api.route.current.name === 'session') {
-      view.api.route.current.params!.sessionID = 'second';
-    }
-    if (change === 'client') {
-      Object.assign(view.api, { client: {} });
-    }
-    if (change === 'abort') {
-      view.controller.abort();
-    }
-    if (change === 'close') {
-      nav.close();
-    }
-    await Promise.resolve();
-    assert.equal(view.current?.title, change === 'dialog' ? 'Other' : undefined, change);
-    assert.equal(nav.canGoBack, false, change);
-  }
+test('alert, confirm, and prompt return their answers, and dispose stops new views', async () => {
+  const tui = fakeTui();
+  const view = dialogNavigation(tui.context);
+  const alert = view.alert('Notice', 'Text');
+  (await tui.waitFor(titled('Notice'))).resolve(undefined);
+  await alert;
+  const confirmed = view.confirm('Continue?', 'Run it?');
+  await tui.waitFor(titled('Continue?'));
+  tui.answer(true);
+  assert.equal(await confirmed, true);
+  const prompted = view.prompt('Name', 'draft');
+  await tui.waitFor(titled('Name'));
+  tui.answer('final');
+  assert.equal(await prompted, 'final');
+
+  view.dispose();
+  await view.menu('Closed', [{ title: 'Item', value: 'item' }]);
+  await view.alert('Closed', 'Text');
+  assert.equal(await view.prompt('Closed'), undefined);
+  assert.equal(await view.confirm('Closed', 'Text'), false);
+  assert.equal(tui.open, undefined);
+  assert.equal(tui.shown.filter((dialog) => dialog.options.title === 'Closed').length, 0);
 });

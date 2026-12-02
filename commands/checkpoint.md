@@ -1,6 +1,6 @@
 ---
 description: Save a bounded project checkpoint without overwriting unrelated work.
-subtask: false
+subagent: false
 ---
 
 Use the checkpoint skill to save the task below.

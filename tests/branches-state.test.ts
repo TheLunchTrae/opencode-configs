@@ -1,68 +1,70 @@
 import assert from 'node:assert/strict';
 import { realpath } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { TuiPluginApi } from '@opencode-ai/plugin/tui';
-import { activity, embeddedRequest, localDirectory } from '../extensions/branches/state.ts';
+import { activity, localDirectory, localServer } from '../extensions/branches/state.ts';
+import { fakeTui } from './tui-context.ts';
 
-function apiFixture() {
+function fixture() {
   const directory = process.cwd();
-  const controller = new AbortController();
-  const statuses: Record<string, { type: string }> = {};
+  const running: Record<string, { type: 'running' }> = {};
   const permissions: { sessionID: string }[] = [];
-  const questions: { sessionID: string }[] = [];
+  const forms: { sessionID: string }[] = [];
   const directories: Record<string, string> = {};
   const connection = { offline: false };
-  const pathResponse = { data: { directory }, request: new Request('http://opencode.internal/path') };
-  const api = {
-    lifecycle: { signal: controller.signal },
-    state: { path: { directory } },
-    client: {
-      path: { get: () => Promise.resolve(pathResponse) },
-      session: {
-        status: () => (connection.offline ? Promise.reject(new Error('offline')) : Promise.resolve({ data: statuses })),
-        get: ({ sessionID }: { sessionID: string }) =>
-          Promise.resolve({ data: { directory: directories[sessionID] ?? directory } }),
+  const server = { hostname: hostname(), urls: ['http://127.0.0.1:4096'] };
+  const client = {
+    server: { info: async () => server },
+    location: { get: async () => ({ directory }) },
+    session: {
+      active: async () => {
+        if (connection.offline) {
+          throw new Error('offline');
+        }
+        return running;
       },
-      permission: { list: () => Promise.resolve({ data: permissions }) },
-      question: { list: () => Promise.resolve({ data: questions }) },
+      get: async ({ sessionID }: { sessionID: string }) => ({
+        location: { directory: directories[sessionID] ?? directory },
+      }),
     },
-  } as unknown as TuiPluginApi;
-  return { api, statuses, permissions, questions, directories, pathResponse, controller, connection };
+    permission: { request: { list: async () => ({ data: permissions }) } },
+    form: { list: async () => ({ data: forms }) },
+  };
+  const { context } = fakeTui({ client, directory });
+  return { context, running, permissions, forms, directories, connection, server };
 }
 
-test('only accepts embedded local requests without workspace routing', () => {
-  assert.equal(embeddedRequest(new Request('http://opencode.internal/path')), true);
-  assert.equal(embeddedRequest(new Request('http://localhost:4096/path')), false);
-  assert.equal(embeddedRequest(new Request('http://opencode.internal/path?workspace=remote')), false);
-  assert.equal(
-    embeddedRequest(new Request('http://opencode.internal/path', { headers: { 'x-opencode-workspace': 'remote' } })),
-    false,
-  );
+test('a server is local only on this host and loopback addresses', () => {
+  assert.equal(localServer({ hostname: 'host-a', urls: ['http://127.0.0.1:4096'] }, 'host-a'), true);
+  assert.equal(localServer({ urls: ['http://localhost:4096', 'http://[::1]:4096'] }, 'host-a'), true);
+  assert.equal(localServer({ hostname: 'host-b', urls: ['http://127.0.0.1:4096'] }, 'host-a'), false);
+  assert.equal(localServer({ hostname: 'host-a', urls: ['https://remote.example'] }, 'host-a'), false);
+  assert.equal(localServer({ hostname: 'host-a', urls: ['http://127.0.0.1:1', 'http://10.0.0.2:1'] }, 'host-a'), false);
+  assert.equal(localServer({ hostname: 'host-a', urls: [] }, 'host-a'), false);
+  assert.equal(localServer({ hostname: 'host-a', urls: ['not a url'] }, 'host-a'), false);
 });
 
 test('local guard rejects remote servers even when their directory matches', async () => {
-  const { api, pathResponse } = apiFixture();
-  assert.equal(await localDirectory(api), await realpath(process.cwd()));
-  pathResponse.request = new Request('https://remote.example/path');
-  await assert.rejects(localDirectory(api), /local embedded/);
+  const { context, server } = fixture();
+  assert.equal(await localDirectory(context), await realpath(process.cwd()));
+  server.urls = ['https://remote.example'];
+  await assert.rejects(localDirectory(context), /requires a local OpenCode server/);
 });
 
-test('activity includes children, retrying agents and pending requests, excluding other directories', async () => {
-  const { api, statuses, permissions, questions, directories } = apiFixture();
-  statuses.child = { type: 'busy' };
+test('activity includes child folders and pending requests, excluding other directories', async () => {
+  const { context, running, permissions, forms, directories } = fixture();
+  running.child = { type: 'running' };
   directories.child = join(process.cwd(), 'extensions');
-  statuses.retry = { type: 'retry' };
-  statuses.idle = { type: 'idle' };
-  statuses.other = { type: 'busy' };
+  running.other = { type: 'running' };
   directories.other = '/tmp';
   permissions.push({ sessionID: 'permission' });
-  questions.push({ sessionID: 'question' });
-  assert.match(await activity(api, await realpath(process.cwd())), /^4 active/);
+  forms.push({ sessionID: 'question' });
+  assert.match(await activity(context, await realpath(process.cwd())), /^3 active/);
 });
 
 test('activity failures explicitly report uncertainty instead of idle', async () => {
-  const { api, connection } = apiFixture();
+  const { context, connection } = fixture();
   connection.offline = true;
-  assert.match(await activity(api, process.cwd()), /unavailable/);
+  assert.match(await activity(context, process.cwd()), /unavailable/);
 });

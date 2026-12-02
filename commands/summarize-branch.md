@@ -1,6 +1,6 @@
 ---
 description: "Summarize all changes on the current branch"
-subtask: false
+subagent: false
 ---
 
 Determine the repository's default/target branch (e.g. main, master, develop), then compare the

@@ -1,6 +1,6 @@
 ---
 description: Clarify the intended outcome, then carry out the request within its original constraints.
-subtask: false
+subagent: false
 ---
 
 Refine the request below, or the unambiguous current request when no arguments are supplied.

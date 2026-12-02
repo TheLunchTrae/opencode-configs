@@ -3,9 +3,9 @@ description: Independent read-only assessment of high-risk auth, secrets, data, 
 mode: subagent
 color: "#F78AB7"
 modelRef: reasoning
-permission:
-  github_*: deny
-  playwright_*: deny
+permissions:
+  - { action: github_*, resource: "*", effect: deny }
+  - { action: playwright_*, resource: "*", effect: deny }
 ---
 
 {{include:review-guidance.md}}
