@@ -90,8 +90,8 @@ test('comment-guard blocks an edit that adds a conversation-referencing comment'
   assert.equal(await readFile(join(fixture.project, 'value.ts'), 'utf8'), original);
 });
 
-// block-secrets guards built-in file and shell tools. Code Mode does not list them, so its scripts cannot reach secret
-// files through them. scrub-secrets redacts the script result.
+// block-secrets guards built-in tools. The Code Mode catalog does not list `read`, so a script cannot reach secret
+// files through it. scrub-secrets redacts the script result.
 test('Code Mode cannot call built-in file tools, and scrub-secrets redacts its output', async (t) => {
   const code = [
     "const blocked = await tools.read({ path: '.env' }).then(String, (error) => String(error));",

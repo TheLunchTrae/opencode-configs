@@ -122,7 +122,8 @@ of a long word takes quadratic time. Blob ids, globs, brace expansion, and archi
 `plugins/scrub-secrets.ts` removes secret variables from agent shell commands through the shell `create.before` hook.
 No test shows that V2 runs this hook for terminal panels. It redacts completed tool results and failed tool errors,
 including the message of the original error cause. A class instance that holds a secret becomes a plain copy of its
-fields. Code Mode scripts cannot call built-in file or shell tools; the plugin redacts the `execute` result.
+fields. Built-in tools such as `read` are not in the Code Mode catalog, so scripts cannot reach files through them.
+Plugin and MCP tools stay reachable from Code Mode; only result redaction covers them. It redacts the `execute` result.
 It also drops hunk lines and binary patch data of denied paths from diff output. Keep hunk header counts and the
 non-hunk-line check as the hunk end, so a cut or combined hunk cannot hide the next `diff ` header. A denied hunk
 fails closed: lines after it drop until a new file, commit, or hunk header. Not redacted: `--graph`, indented,
