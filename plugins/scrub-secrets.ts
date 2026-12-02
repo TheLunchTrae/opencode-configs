@@ -274,9 +274,10 @@ const createScrubber = () => {
 
   // Tool results hold { output, content, metadata }; content is a string or a list of text and file parts.
   // Every string in the result is redacted in a copy, except encoded binary payloads. Plain objects and arrays are
-  // copied because the host can share or freeze the original result; other objects keep their prototype and are
-  // returned unchanged.
-  const walk = (value: unknown, kinds: Set<string>, depth: number, context: ResultContext): unknown => {
+  // copied because the host can share or freeze the original result. Other objects keep their prototype unless one of
+  // their own fields holds a secret. Then a plain copy of those fields replaces them, because the host sends results
+  // to the model as JSON. Byte arrays, buffers, and dates are returned unchanged.
+  function walk(value: unknown, kinds: Set<string>, depth: number, context: ResultContext): unknown {
     if (typeof value === 'string') {
       return redact(value, kinds);
     }
@@ -286,30 +287,41 @@ const createScrubber = () => {
     if (Array.isArray(value)) {
       return value.map((item: unknown) => walk(item, kinds, depth + 1, context));
     }
+    const copyFields = (target: Set<string>) => {
+      const copy: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(value)) {
+        if (isBinaryPayload(value, key, item, context)) {
+          copy[key] = item;
+        } else {
+          let childContext: ResultContext = 'ordinary';
+          if (context === 'result' && Array.isArray(item)) {
+            if (key === 'content') {
+              childContext = 'content';
+            } else if (key === 'attachments') {
+              childContext = 'attachment';
+            }
+          } else if (context === 'content' && Reflect.get(value, 'type') === 'resource' && key === 'resource') {
+            childContext = 'resource';
+          }
+          copy[key] = walk(item, target, depth + 1, childContext);
+        }
+      }
+      return copy;
+    };
     const prototype: unknown = Object.getPrototypeOf(value);
     if (prototype !== Object.prototype && prototype !== null) {
-      return value;
-    }
-    const copy: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
-      if (isBinaryPayload(value, key, item, context)) {
-        copy[key] = item;
-      } else {
-        let childContext: ResultContext = 'ordinary';
-        if (context === 'result' && Array.isArray(item)) {
-          if (key === 'content') {
-            childContext = 'content';
-          } else if (key === 'attachments') {
-            childContext = 'attachment';
-          }
-        } else if (context === 'content' && Reflect.get(value, 'type') === 'resource' && key === 'resource') {
-          childContext = 'resource';
-        }
-        copy[key] = walk(item, kinds, depth + 1, childContext);
+      if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value instanceof Date) {
+        return value;
       }
+      const found = new Set<string>();
+      const copy = copyFields(found);
+      for (const kind of found) {
+        kinds.add(kind);
+      }
+      return found.size > 0 ? copy : value;
     }
-    return copy;
-  };
+    return copyFields(kinds);
+  }
 
   return { secretNames, redact, walk };
 };
@@ -334,8 +346,16 @@ export default Plugin.define({
       const message = redact(event.error.message, kinds);
       // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- walk keeps the metadata's structure.
       const metadata = walk(event.error.metadata, kinds, 0, 'ordinary') as typeof event.error.metadata;
+      // The cause is the original thrown value. A rebuilt error keeps only its redacted message.
+      const cause: unknown = event.error.error;
+      const causeText =
+        cause instanceof Error ? redact(cause.message, kinds) : typeof cause === 'string' ? redact(cause, kinds) : '';
       if (kinds.size > 0) {
-        event.error = new ToolError({ message, metadata });
+        event.error = new ToolError({
+          message,
+          metadata,
+          ...(cause === undefined ? {} : { error: new Error(causeText) }),
+        });
       }
     });
   },

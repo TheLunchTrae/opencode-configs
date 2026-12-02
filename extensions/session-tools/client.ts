@@ -41,32 +41,30 @@ export async function snapshot(context: Context, sessionID: string): Promise<Sna
 }
 
 export function ui(context: Context) {
-  const navigation = dialogNavigation(context);
-  const run = (action: () => void | Promise<void>) =>
-    Promise.resolve()
-      .then(action)
-      .catch((error: unknown) => {
-        try {
-          context.ui.toast.show({
-            title: 'Session tools',
-            variant: 'error',
-            message:
-              error instanceof PanelError
-                ? error.message
-                : 'Could not complete the action. Check the session and server connection, then retry.',
-            duration: 6000,
-          });
-        } catch {
-          // Notifications are best effort. A UI failure must not reject a host callback.
-        }
+  const report = (error: unknown) => {
+    try {
+      context.ui.toast.show({
+        title: 'Session tools',
+        variant: 'error',
+        message:
+          error instanceof PanelError
+            ? error.message
+            : 'Could not complete the action. Check the session and server connection, then retry.',
+        duration: 6000,
       });
+    } catch {
+      // Notifications are best effort. A UI failure must not reject a host callback.
+    }
+  };
+  const navigation = dialogNavigation(context, report);
+  const run = (action: () => void | Promise<void>) => Promise.resolve().then(action).catch(report);
   const alert = (title: string, message: string) => navigation.alert(title, clean(message, 30_000));
   const value = async (title: string, message: string) => {
     const active = navigation.current();
     const { valueViewer } = await import('../tui/value-view.ts');
     const show = await valueViewer(context);
     if (active()) {
-      await show(title, message);
+      await navigation.tracked(() => show(title, message));
     }
   };
   /** Closes the open views and starts the action as a new root view. */

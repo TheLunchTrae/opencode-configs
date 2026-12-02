@@ -79,7 +79,7 @@
       "permissions": [{ "action": "edit", "resource": "*", "effect": "ask" }]
     },
     "title": {
-      "model": "openai/gpt-6-luna",
+      "model": "openai/gpt-6-luna#low",
       "permissions": [{ "action": "edit", "resource": "*", "effect": "ask" }]
     }
   },

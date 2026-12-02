@@ -19,6 +19,10 @@ async function harness(t: TestContext) {
   git('config', 'user.email', 'test@example.invalid');
   git('commit', '--allow-empty', '-m', 'Initial');
   git('branch', 'feature');
+  // The panel requires the terminal to start in the worktree root.
+  const launch = process.cwd();
+  process.chdir(directory);
+  t.after(() => process.chdir(launch));
   let gate: Promise<void> = Promise.resolve();
   let checks = 0;
   const client = {

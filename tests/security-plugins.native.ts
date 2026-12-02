@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, writeFile } from 'node:fs/promises';
+import { access, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { assertToolRan, nativeFixture, startMockProvider } from './native-session.ts';
@@ -70,4 +70,46 @@ test('comment-guard blocks a write that adds a conversation-referencing comment'
   assert.match(blocked, /blocked by comment-guard plugin: leak\.ts: \\*"as requested by the user/);
   await assert.rejects(access(join(fixture.project, 'leak.ts')));
   await access(join(fixture.project, 'clean.ts'));
+});
+
+test('comment-guard blocks an edit that adds a conversation-referencing comment', async (t) => {
+  const original = 'export const value = 1;\n';
+  const provider = await startMockProvider({
+    name: 'edit',
+    input: { path: 'value.ts', oldString: original, newString: `// as requested by the user\n${original}` },
+  });
+  t.after(() => provider.close());
+  const fixture = await nativeFixture(['comment-guard.ts'], provider.baseURL);
+  t.after(() => fixture.dispose());
+  await writeFile(join(fixture.project, 'value.ts'), original);
+
+  const result = await fixture.run('Edit the file.');
+  assertToolRan(result, provider.toolOffered());
+  const [blocked] = provider.results();
+  assert.match(blocked, /blocked by comment-guard plugin: value\.ts: \\*"as requested by the user/);
+  assert.equal(await readFile(join(fixture.project, 'value.ts'), 'utf8'), original);
+});
+
+// block-secrets guards built-in file and shell tools. Code Mode does not list them, so its scripts cannot reach secret
+// files through them. scrub-secrets redacts the script result.
+test('Code Mode cannot call built-in file tools, and scrub-secrets redacts its output', async (t) => {
+  const code = [
+    "const blocked = await tools.read({ path: '.env' }).then(String, (error) => String(error));",
+    `return { blocked, token: '${GITHUB_TOKEN}' };`,
+  ].join('\n');
+  const provider = await startMockProvider({ name: 'execute', input: { code } });
+  t.after(() => provider.close());
+  const fixture = await nativeFixture(['block-secrets.ts', 'scrub-secrets.ts'], provider.baseURL, {
+    permissions: [{ action: '*', resource: '*', effect: 'allow' }],
+  });
+  t.after(() => fixture.dispose());
+  await writeFile(join(fixture.project, '.env'), `${FILE_SECRET}\n`);
+
+  const result = await fixture.run('Run the script.');
+  assertToolRan(result, provider.toolOffered());
+  const [output] = provider.results();
+  assert.match(output, /Unknown tool 'read'/);
+  assert.match(output, /\[REDACTED:github-token\]/);
+  assert.doesNotMatch(output, /SYNTHETIC_FILE_SECRET/);
+  assert.doesNotMatch(output, new RegExp(GITHUB_TOKEN));
 });

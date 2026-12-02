@@ -32,7 +32,10 @@ function createValueViewer(context: Context, runtime: typeof OpenTui): ValueView
           }),
         );
         scroll = box;
+        // The target limits these bindings to the focused scroll box. The global mode keeps them active in every input
+        // mode that the host uses while a dialog is open.
         context.keymap.layer(() => ({
+          mode: 'global',
           target: () => scroll,
           commands: [
             { bind: 'pageup', run: () => scroll?.scrollBy(-1 / 2, 'viewport') },

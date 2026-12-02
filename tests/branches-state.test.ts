@@ -13,7 +13,7 @@ function fixture() {
   const forms: { sessionID: string }[] = [];
   const directories: Record<string, string> = {};
   const connection = { offline: false };
-  const server = { hostname: hostname(), urls: ['http://127.0.0.1:4096'] };
+  const server: { hostname?: string; urls: string[] } = { hostname: hostname(), urls: ['http://127.0.0.1:4096'] };
   const client = {
     server: { info: async () => server },
     location: { get: async () => ({ directory }) },
@@ -32,12 +32,17 @@ function fixture() {
     form: { list: async () => ({ data: forms }) },
   };
   const { context } = fakeTui({ client, directory });
-  return { context, running, permissions, forms, directories, connection, server };
+  const location = context.location as { directory: string; workspaceID?: string };
+  return { context, location, running, permissions, forms, directories, connection, server };
 }
 
 test('a server is local only on this host and loopback addresses', () => {
   assert.equal(localServer({ hostname: 'host-a', urls: ['http://127.0.0.1:4096'] }, 'host-a'), true);
-  assert.equal(localServer({ urls: ['http://localhost:4096', 'http://[::1]:4096'] }, 'host-a'), true);
+  assert.equal(
+    localServer({ hostname: 'host-a', urls: ['http://localhost:4096', 'http://[::1]:4096'] }, 'host-a'),
+    true,
+  );
+  assert.equal(localServer({ urls: ['http://127.0.0.1:4096'] }, 'host-a'), false);
   assert.equal(localServer({ hostname: 'host-b', urls: ['http://127.0.0.1:4096'] }, 'host-a'), false);
   assert.equal(localServer({ hostname: 'host-a', urls: ['https://remote.example'] }, 'host-a'), false);
   assert.equal(localServer({ hostname: 'host-a', urls: ['http://127.0.0.1:1', 'http://10.0.0.2:1'] }, 'host-a'), false);
@@ -50,6 +55,14 @@ test('local guard rejects remote servers even when their directory matches', asy
   assert.equal(await localDirectory(context), await realpath(process.cwd()));
   server.urls = ['https://remote.example'];
   await assert.rejects(localDirectory(context), /requires a local OpenCode server/);
+});
+
+test('local guard requires the server project to be the launch directory and not a workspace', async () => {
+  const { context, location } = fixture();
+  await assert.rejects(localDirectory(context, undefined, join(process.cwd(), 'tests')), /Project location changed/);
+  await assert.rejects(localDirectory(context, undefined, '/missing-launch-directory'), /Project location changed/);
+  location.workspaceID = 'workspace-a';
+  await assert.rejects(localDirectory(context), /does not support workspaces/);
 });
 
 test('activity includes child folders and pending requests, excluding other directories', async () => {

@@ -120,8 +120,10 @@ Shell words split at whitespace and control operators, and the text after the fi
 also checked, so Git `rev:path` reads such as `git show HEAD:.env` are denied. Keep that bound; checking every suffix
 of a long word takes quadratic time. Blob ids, globs, brace expansion, and archives still bypass the check.
 `plugins/scrub-secrets.ts` removes secret variables from agent shell commands through the shell `create.before` hook.
-It is not verified whether V2 runs this hook for terminal panels. It redacts completed tool results and failed tool
-errors. It also drops hunk lines and binary patch data of denied paths from diff output. Keep hunk header counts and the
+No test shows that V2 runs this hook for terminal panels. It redacts completed tool results and failed tool errors,
+including the message of the original error cause. A class instance that holds a secret becomes a plain copy of its
+fields. Code Mode scripts cannot call built-in file or shell tools; the plugin redacts the `execute` result.
+It also drops hunk lines and binary patch data of denied paths from diff output. Keep hunk header counts and the
 non-hunk-line check as the hunk end, so a cut or combined hunk cannot hide the next `diff ` header. A denied hunk
 fails closed: lines after it drop until a new file, commit, or hunk header. Not redacted: `--graph`, indented,
 line-numbered, or JSON-escaped patches, normal-format `diff` output, hunks without a file header, and header-less
@@ -142,11 +144,13 @@ The `/inspect-config` and `/inspect-context` panels are TUI plugins in `plugins/
 `plugins/context-inspector/`. Their shared code is in `extensions/session-tools/` and `extensions/tui/`.
 Keep config/context views read-only and preserve evidence limits. Leave existing bookmark data untouched.
 The context inspector marks a record when the server lists its message in the current session context.
+The config panel shows request header names only, because a header name does not show if its value is a credential.
 Do not add workflow-stage tracking to these panels.
 
 `/branches` is a TUI plugin in `plugins/branches/` with helpers in `extensions/branches/`. It requires a local
-OpenCode server and a worktree-root launch. The server must report this host name and only loopback URLs.
-Remote servers are blocked. Git operations require explicit confirmation.
+OpenCode server and a worktree-root launch. The server must report this host name and only loopback URLs, and its
+project location must be the directory where the terminal started. Remote servers and workspaces are blocked.
+Git operations require explicit confirmation.
 Never add automatic stash, discard, force deletion, reset, rebase, push, or remote deletion to this panel.
 Activity checks cover running sessions, permission requests, and forms that the server reports, not other servers or
 processes. They are warnings, not locks.

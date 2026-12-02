@@ -70,6 +70,50 @@ test('a reset closes older views so they do not reopen after the new root view c
   assert.equal(tui.open, undefined);
 });
 
+test('a failed action is reported and its menu opens again; without a handler the error closes the menu', async () => {
+  const tui = fakeTui();
+  const errors: unknown[] = [];
+  const view = dialogNavigation(tui.context, (error) => errors.push(error));
+  const failure = new Error('action failed');
+  const items = [
+    {
+      title: 'Fail',
+      value: 'fail',
+      run: () => {
+        throw failure;
+      },
+    },
+  ];
+  const done = view.menu('Reported', items);
+  await tui.waitFor(titled('Reported'));
+  tui.answer('fail');
+  const again = await tui.waitFor((dialog) => dialog.options.title === 'Reported' && dialog.options.current === 'fail');
+  assert.deepEqual(errors, [failure]);
+  again.resolve(undefined);
+  await done;
+
+  const plain = dialogNavigation(tui.context);
+  const rejected = plain.menu('Unhandled', items);
+  await tui.waitFor(titled('Unhandled'));
+  tui.answer('fail');
+  await assert.rejects(rejected, /action failed/);
+});
+
+test('a menu started from an older token does not open, and dispose closes an open dialog', async () => {
+  const tui = fakeTui();
+  const view = dialogNavigation(tui.context);
+  const stale = view.current();
+  view.reset();
+  await view.menu('Stale', [{ title: 'Item', value: 'item' }], undefined, stale);
+  assert.equal(tui.shown.length, 0);
+
+  const open = view.menu('Open', [{ title: 'Item', value: 'item' }]);
+  await tui.waitFor(titled('Open'));
+  view.dispose();
+  await open;
+  assert.equal(tui.open, undefined);
+});
+
 test('alert, confirm, and prompt return their answers, and dispose stops new views', async () => {
   const tui = fakeTui();
   const view = dialogNavigation(tui.context);

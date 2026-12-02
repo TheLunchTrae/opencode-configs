@@ -111,6 +111,31 @@ describe('scrub-secrets plugin', () => {
 
     const ordinary = new ToolError({ message: 'exit 1: not found' });
     assert.equal(await failed(ordinary), ordinary);
+
+    const caused = await failed(new ToolError({ message: 'exit 1', error: new Error(`cause ${fake.github}`) }));
+    assert.ok(caused instanceof ToolError);
+    assert.ok(caused.error instanceof Error);
+    assert.equal(caused.error.message, 'cause [REDACTED:github-token]');
+  });
+
+  it('redacts class instances only when they hold a secret', async () => {
+    const { after } = await create();
+    class Structured {
+      readonly token: string;
+      readonly count = 1;
+      constructor(token: string) {
+        this.token = token;
+      }
+    }
+    const leaking = { output: new Structured(`value ${fake.github}`) };
+    await after('mcp_tool', leaking);
+    assert.deepEqual(leaking.output, { token: 'value [REDACTED:github-token]', count: 1 });
+
+    const clean = new Structured('ordinary');
+    const ordinary = { output: clean, bytes: new Uint8Array([1, 2]) };
+    await after('mcp_tool', ordinary);
+    assert.equal(ordinary.output, clean);
+    assert.ok(ordinary.bytes instanceof Uint8Array);
   });
 
   it('redacts credential formats, environment values, and URL passwords from output', async () => {

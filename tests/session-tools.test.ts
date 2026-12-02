@@ -81,7 +81,7 @@ test('config inspection separates documents, agent, and observed settings withou
     permissions: [],
     request: {
       settings: { timeout: 30_000, apiKey: 'DO_NOT_DISPLAY' },
-      headers: { 'X-Auth-Token': 'DO_NOT_DISPLAY', 'X-Trace': 'visible' },
+      headers: { 'X-Auth-Token': 'DO_NOT_DISPLAY', 'X-Trace': 'DO_NOT_DISPLAY' },
       body: {
         reasoningEffort: 'high',
         store: false,
@@ -113,7 +113,7 @@ test('config inspection separates documents, agent, and observed settings withou
   assert.equal(value('request.settings.timeout'), '30000');
   assert.equal(value('request.settings.apiKey'), '"[redacted]"');
   assert.equal(value('request.headers.X-Auth-Token'), '"[redacted]"');
-  assert.equal(value('request.headers.X-Trace'), '"visible"');
+  assert.equal(value('request.headers.X-Trace'), '"[redacted]"');
   assert.equal(value('request.body.reasoningEffort'), '"high"');
   assert.equal(value('request.body.store'), 'false');
   assert.deepEqual(JSON.parse(value('request.body.futureParameter')!), {

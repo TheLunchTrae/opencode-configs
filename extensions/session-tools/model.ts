@@ -150,7 +150,11 @@ export function configFacts(agent: AgentInfo, config: readonly ConfigEntry[], en
     { label: 'Configured variant', value: cleanOr(agent.model?.variant, 'Model default') },
     ...(agent.steps === undefined ? [] : [{ label: 'Step limit', value: String(agent.steps) }]),
     ...settingFacts('request.settings', agent.request.settings),
-    ...settingFacts('request.headers', agent.request.headers),
+    // Header names do not show reliably which values are credentials, so every header value stays hidden.
+    ...Object.keys(agent.request.headers).map((key) => ({
+      label: `request.headers.${clean(key)}`,
+      value: '"[redacted]"',
+    })),
     ...settingFacts('request.body', agent.request.body),
     ...documents.map((entry, index) => ({
       label: `Config document ${index + 1}`,

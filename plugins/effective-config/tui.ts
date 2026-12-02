@@ -9,6 +9,7 @@ export default Plugin.define({
   setup(context) {
     const view = ui(context);
     const open = async (): Promise<void> => {
+      const active = view.navigation.current();
       const location = context.location ?? context.data.location.default();
       const sessionID = context.ui.router.current().type === 'session' ? currentSession(context) : undefined;
       const options = { signal: AbortSignal.timeout(requestTimeout) };
@@ -74,6 +75,8 @@ export default Plugin.define({
             ]);
           },
         })),
+        undefined,
+        active,
       );
     };
     view.command('effective-config.open', 'Inspect effective config', 'inspect-config', 'Config', open);

@@ -18,25 +18,26 @@ function actionLabel(action: BranchAction): string {
 export default Plugin.define({
   id: 'branches',
   setup(context) {
-    const view = dialogNavigation(context);
     const controller = new AbortController();
+    const report = (error: unknown) => {
+      if (controller.signal.aborted) {
+        return;
+      }
+      context.ui.toast.show({
+        title: 'Branches',
+        variant: 'error',
+        message:
+          error instanceof BranchError
+            ? error.message
+            : 'Could not read repository or server state. Refresh and retry.',
+      });
+    };
+    // A failed action reports the error and returns to the menu that started it.
+    const view = dialogNavigation(context, report);
     let running = false;
     let repository: BranchRepository | undefined;
 
-    const run = (action: () => Promise<void>) =>
-      action().catch((error: unknown) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-        context.ui.toast.show({
-          title: 'Branches',
-          variant: 'error',
-          message:
-            error instanceof BranchError
-              ? error.message
-              : 'Could not read repository or server state. Refresh and retry.',
-        });
-      });
+    const run = (action: () => Promise<void>) => action().catch(report);
     const restart = (action: () => Promise<void>) => {
       view.reset();
       // eslint-disable-next-line @typescript-eslint/no-floating-promises -- run reports action failures in a toast.
@@ -45,20 +46,20 @@ export default Plugin.define({
 
     const confirm = async (action: BranchAction, state: BranchSnapshot) => {
       const active = view.current();
-      const directory = await localDirectory(context);
-      const warning = await activity(context, directory);
+      const directory = await localDirectory(context, controller.signal);
+      const warning = await activity(context, directory, controller.signal);
       if (!active() || repository === undefined) {
         return;
       }
       const label = actionLabel(action);
-      const choice = await context.ui.dialog.select<string>({
+      const choice = await view.select({
         title: `Confirm: ${label}`,
         current: 'cancel',
         options: [
           { title: 'Cancel', value: 'cancel', description: 'Leave the repository unchanged' },
           { title: warning, value: 'activity', disabled: true },
           {
-            title: 'Other directory instances and processes cannot be detected. Sessions are never stopped.',
+            title: 'Other OpenCode servers and processes cannot be detected. Sessions are never stopped.',
             value: 'limits',
             disabled: true,
           },
@@ -84,10 +85,10 @@ export default Plugin.define({
       }
       running = true;
       try {
-        if ((await localDirectory(context)) !== directory) {
+        if ((await localDirectory(context, controller.signal)) !== directory) {
           throw new BranchError('Project changed. Open /branches again.');
         }
-        if ((await activity(context, directory)) !== warning) {
+        if ((await activity(context, directory, controller.signal)) !== warning) {
           throw new BranchError('Agent activity changed. Confirm again.');
         }
         if (!active()) {
@@ -162,7 +163,7 @@ export default Plugin.define({
         throw new BranchError('A branch operation is still running. Retry when it finishes.');
       }
       const active = view.current();
-      const directory = await localDirectory(context);
+      const directory = await localDirectory(context, controller.signal);
       repository = new BranchRepository(directory, controller.signal);
       const state = await repository.snapshot();
       if (!active()) {
@@ -219,6 +220,7 @@ export default Plugin.define({
           { title: 'Refresh', value: 'refresh', category: 'Actions', run: () => restart(open) },
         ],
         'Search branches or actions…',
+        active,
       );
     };
 

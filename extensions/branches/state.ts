@@ -9,18 +9,38 @@ const requestTimeout = 10_000;
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const activityUnavailable = 'Activity unavailable. An agent could still be working.';
 
-/** Returns true when the server runs on this machine and listens only on loopback addresses. */
+/** Ends a server request after the timeout, or earlier when the plugin ends. */
+const requestSignal = (signal?: AbortSignal) =>
+  signal === undefined
+    ? AbortSignal.timeout(requestTimeout)
+    : AbortSignal.any([signal, AbortSignal.timeout(requestTimeout)]);
+
+/**
+ * Returns true when the server reports this host name and listens only on loopback addresses. A server that does not
+ * report a host name is not local, because a forwarded port can make a remote server look like a loopback server.
+ */
 export function localServer(info: { hostname?: string; urls: readonly string[] }, localHostname = hostname()) {
   return (
-    (info.hostname === undefined || info.hostname === localHostname) &&
+    info.hostname === localHostname &&
     info.urls.length > 0 &&
     info.urls.every((url) => URL.canParse(url) && loopbackHosts.has(new URL(url).hostname))
   );
 }
 
-export async function localDirectory(context: Context): Promise<string> {
-  const options = { signal: AbortSignal.timeout(requestTimeout) };
+/**
+ * Returns the worktree directory when the server is local and its project location is the directory where this
+ * terminal started. The working directory of this process is the only value that does not come from the server.
+ */
+export async function localDirectory(
+  context: Context,
+  signal?: AbortSignal,
+  workingDirectory = process.cwd(),
+): Promise<string> {
+  const options = { signal: requestSignal(signal) };
   const location = context.location ?? context.data.location.default();
+  if (location.workspaceID !== undefined) {
+    throw new BranchError('/branches does not support workspaces. Open OpenCode in the worktree root.');
+  }
   const [server, resolved] = await Promise.all([
     context.client.server.info(options),
     context.client.location.get({ location: { directory: location.directory } }, options),
@@ -33,15 +53,16 @@ export async function localDirectory(context: Context): Promise<string> {
   const directory = await realpath(resolved.directory).catch(() => {
     throw new BranchError('Project location is not available on this machine.');
   });
-  if (directory !== (await realpath(location.directory))) {
+  const launched = await realpath(workingDirectory).catch(() => undefined);
+  if (directory !== launched || directory !== (await realpath(location.directory).catch(() => undefined))) {
     throw new BranchError('Project location changed. Open OpenCode in the worktree root.');
   }
   return directory;
 }
 
-export async function activity(context: Context, directory: string): Promise<string> {
+export async function activity(context: Context, directory: string, signal?: AbortSignal): Promise<string> {
   try {
-    const options = { signal: AbortSignal.timeout(requestTimeout) };
+    const options = { signal: requestSignal(signal) };
     const input = { location: { directory } };
     const [running, permissions, forms] = await Promise.all([
       context.client.session.active(options),
