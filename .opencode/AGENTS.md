@@ -11,9 +11,9 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 
 ## Configuration and prompts
 
-- Native agent files own prompts, modes, colors, `modelRef`, and agent permissions.
-  `opencode.jsonc` owns global defaults, built-in agent settings, plugin registrations, and native boundaries.
-  `models.jsonc` owns model refs, profiles, and refs for built-in agents.
+- Native agent files own prompts, modes, colors, models, and agent permissions.
+  `opencode.jsonc` owns global defaults, built-in agent settings and models, plugin registrations, and native
+  boundaries. Write each model as `provider/model#variant`.
 - Preserve provider/model choices unless explicitly requested. Inspect installed dependencies and current native
   behavior before changing runtime assumptions. Do not infer loading or permissions from JSON parsing alone.
 - Preserve system edit approval, global edit and subagent denials, ordered shell rules, the `external_directory`
@@ -22,7 +22,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   `opencode.jsonc` and in agent frontmatter. Use the V2 action names `shell`, `subagent`, and `edit`.
   Do not use the V1 names `bash`, `task`, `write`, or `patch`. Convert all of a file's frontmatter at once.
 - V2 does not send agent `request.body` values, such as V1 `options.reasoningEffort`, to the model.
-  Set reasoning effort with a model variant. `models.jsonc` sets the variants of built-in agents.
+  Set reasoning effort with a model variant.
 - Global shell policy relies on OpenCode's default `allow`. It blocks a few whole commands and asks before
   `git commit`, `git push`, `git stash`, `git checkout`, and `sudo`. Do not add flag variants or pattern lists; root
   `AGENTS.md` Shell Safety lists the commands agents must not run. Agents run project scripts through the shell, so
@@ -36,35 +36,25 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   Verify transitive reachability and the depth ceiling without granting tools to make a check pass.
 - Skills are native `skills/<name>/SKILL.md` files with discoverable descriptions. Load stack guidance only for
   relevant work. Do not recreate language personas, automatic stage fan-out, or universal response envelopes.
-- Use Prompt Composer for shared implementation/review fragments. Includes belong explicitly in agent/command bodies.
+- Agents and skills hold their own copies of shared guidance. When you change a copied section, change every copy:
+  - Implementation standards: `agents/builder.md` and `skills/verification-tests/SKILL.md`.
+  - Reviewer standards, review target, and review criteria: `agents/code-reviewer.md`,
+    `agents/security-reviewer.md`, and `skills/test-audit/SKILL.md`.
   Conditional references remain under the hidden `agent-references` reference in `references/agent/`.
-  Verify moved-file consumers and includes during migrations; hidden visibility grants no permission.
-- Skill includes expand only through the native `skill` tool, not raw reads or skill-derived slash commands.
-  Keep required references and fragments with standalone skills. Skills cannot override role or authorization limits.
+  Verify moved-file consumers during migrations; hidden visibility grants no permission.
+- Keep required references and guidance with standalone skills. Skills cannot override role or authorization limits.
 - OpenCode loads global instructions for task sessions; children do not inherit parent role prompts.
   Built-ins without authored prompts must retain native fallback prompts.
 - Keep utility commands in the selected role. `/test-audit` explicitly invokes a fresh reviewer subagent.
   V2 runs it in the background and reports the result to the parent session.
   Preserve `$ARGUMENTS`, the native `/resume` selector, and `/resume-work` handoff behavior.
-- Register pinned Model Profiles and Prompt Composer packages once each in `opencode.jsonc` `plugins`, in that order.
-  The CLI loads their TUI parts from the server's plugin list. Register pinned Tool Inspector once, in `cli.json`
-  `plugins` only. It has no server entrypoint.
+- Register pinned Tool Inspector once, in `cli.json` `plugins` only. It has no server entrypoint.
   OpenCode installs npm plugins from these lists; do not add them to `package.json`.
-  `models.jsonc` uses the published Model Profiles schema at `@latest` for IDE validation.
-  Model Profiles' only plugin option is `configFile`; Prompt Composer uses `prompts/`.
-  Keep runtime metadata out of provider request options. Model Profiles removes `modelRef` before OpenCode builds
-  agents; do not add other plugin-only agent keys. Do not add compatibility layers for removed roles.
-- `/model-config` saves defaults only or a named profile per worktree, in OpenCode state outside `models.jsonc`.
-  `OPENCODE_MODEL_PROFILE` overrides the saved choice; with neither, `defaultProfile` applies. A profile that
-  `models.jsonc` does not define falls through to the next source. A profile overrides only the refs it names;
-  `system` and `title` stay on defaults.
-  A ref whose model no connected provider offers falls back to the model OpenCode would use without the ref.
-  Model Profiles rereads `models.jsonc` when OpenCode loads a project. Restart the server after editing prompts or
-  native files. Existing sessions may retain model selections.
+  Keep runtime metadata out of provider request options. Do not add plugin-only agent keys or compatibility layers
+  for removed roles.
+- Restart the server after editing prompts or native files. Existing sessions may retain model selections.
 - `/tools` is read-only. It omits MCP tools, and its agent access lists omit hidden agents such as `compaction`
   and `title`.
-- `/view-prompts` is read-only, shows full loaded agents/commands, and does not expose full model context or skills.
-  Inspect loaded text and diagnostics after restart; host hook errors can leave unresolved includes.
 - Keep GitHub/Playwright MCP typed and disabled without credential interpolation. Do not inspect secrets for verification.
   Set the delegation depth ceiling with `experimental.subagent_depth`. V2 ignores a top-level `subagent_depth`.
 - `cli.json` holds the terminal client settings, such as the theme. V2 ignores `tui.json` after `cli.json` exists.
@@ -96,8 +86,7 @@ Native installation supports x64 Linux/Windows. Source TUI activation needs Linu
 Set `npm_config_cache` to a writable task-local directory when necessary.
 
 Test only what lives in this repository: `plugins/`, `extensions/`, their native loading, and `opencode.jsonc` policy.
-Never test npm-installed or other third-party plugins here, including Model Profiles, Tool Inspector,
-and Prompt Composer. Do not add unit or native tests that load, configure, or assert their behavior,
+Never test npm-installed or other third-party plugins here, including Tool Inspector. Do not add unit or native tests that load, configure, or assert their behavior,
 and do not install them as dependencies to make such tests possible. Their behavior belongs in their owning
 repositories. Native fixtures load only local plugins and extensions.
 Do not add unit or native snapshot assertions for personal config shapes, fixed agent names/counts, model inventories,

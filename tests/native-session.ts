@@ -247,13 +247,19 @@ interface RepositoryConfig {
 
 /**
  * The repository's global permissions and agent overrides, adapted to the fixture: Code Mode stays disabled so tools
- * are called directly, and the title agent uses the mock model.
+ * are called directly, and every configured agent model is replaced with the mock model.
  */
 export const repositoryPolicy = async () => {
   const config = parse(await readFile(join(repository, 'opencode.jsonc'), 'utf8')) as RepositoryConfig;
+  const agents = Object.fromEntries(
+    Object.entries(config.agents).map(([name, agent]) => [
+      name,
+      'model' in agent ? { ...agent, model: 'mock/fixture' } : agent,
+    ]),
+  );
   return {
     permissions: [...config.permissions, { action: 'execute', resource: '*', effect: 'deny' }],
-    agents: { ...config.agents, title: { ...config.agents.title, model: 'mock/fixture' } },
+    agents,
   };
 };
 
