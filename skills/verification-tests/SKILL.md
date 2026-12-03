@@ -9,7 +9,7 @@ Apply only the assigned portion within scope, authorization, review requirements
 This skill does not expand roles, permissions, or read-only assignments.
 Read `@agent-references/verification-scope.md` before discovery. Apply its limits separately to coverage design,
 test generation, execution, and infrastructure changes throughout this procedure.
-Before writing tests, read applicable project and language guidance and apply the Implementation guidance section at
+Before writing tests, read applicable project and language guidance and apply the Implementation standards section at
 the end of this skill. That guidance applies only when writing tests within approved scope. It does not authorize
 edits during design-only or inspection assignments.
 Read `@agent-references/testing-standards.md` for coverage design and authoring decisions.
@@ -112,10 +112,8 @@ Rerun affected checks on current source and environment.
 Passing baselines verify only behavior exercised by their assertions.
 Report uncovered changes and stale evidence; do not claim full verification.
 
-## Implementation guidance
+## Implementation standards
 
-This guidance applies only when writing tests within approved scope. It does not authorize edits during design-only
-or inspection assignments.
 Apply this guidance within the assigned scope, permissions, and authorization.
 Before selecting tests or checks, read `@agent-references/verification-scope.md`.
 Apply its boundary to the guidance below.

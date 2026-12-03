@@ -12,8 +12,8 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 ## Configuration and prompts
 
 - Native agent files own prompts, modes, colors, models, and agent permissions.
-  `opencode.jsonc` owns global defaults, built-in agent settings and models, plugin registrations, and native
-  boundaries. Write each model as `provider/model#variant`.
+  `opencode.jsonc` owns global defaults, built-in agent settings and models, and native boundaries.
+  Write agent models as `provider/model#variant`; the variant sets the reasoning effort.
 - Preserve provider/model choices unless explicitly requested. Inspect installed dependencies and current native
   behavior before changing runtime assumptions. Do not infer loading or permissions from JSON parsing alone.
 - Preserve system edit approval, global edit and subagent denials, ordered shell rules, the `external_directory`
@@ -36,12 +36,13 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   Verify transitive reachability and the depth ceiling without granting tools to make a check pass.
 - Skills are native `skills/<name>/SKILL.md` files with discoverable descriptions. Load stack guidance only for
   relevant work. Do not recreate language personas, automatic stage fan-out, or universal response envelopes.
-- Agents and skills hold their own copies of shared guidance. When you change a copied section, change every copy:
+- Conditional references remain under the hidden `agent-references` reference in `references/agent/`.
+  Verify moved-file consumers during migrations; hidden visibility grants no permission.
+- Agents and skills hold their own copies of shared guidance. When you change a copied section, change every copy.
+  The copies differ only in heading levels and in the sentences that state their scope.
   - Implementation standards: `agents/builder.md` and `skills/verification-tests/SKILL.md`.
   - Reviewer standards, review target, and review criteria: `agents/code-reviewer.md`,
     `agents/security-reviewer.md`, and `skills/test-audit/SKILL.md`.
-  Conditional references remain under the hidden `agent-references` reference in `references/agent/`.
-  Verify moved-file consumers during migrations; hidden visibility grants no permission.
 - Keep required references and guidance with standalone skills. Skills cannot override role or authorization limits.
 - OpenCode loads global instructions for task sessions; children do not inherit parent role prompts.
   Built-ins without authored prompts must retain native fallback prompts.
@@ -49,7 +50,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   V2 runs it in the background and reports the result to the parent session.
   Preserve `$ARGUMENTS`, the native `/resume` selector, and `/resume-work` handoff behavior.
 - Register pinned Tool Inspector once, in `cli.json` `plugins` only. It has no server entrypoint.
-  OpenCode installs npm plugins from these lists; do not add them to `package.json`.
+  OpenCode installs npm plugins from that list; do not add them to `package.json`.
   Keep runtime metadata out of provider request options. Do not add plugin-only agent keys or compatibility layers
   for removed roles.
 - Restart the server after editing prompts or native files. Existing sessions may retain model selections.
@@ -86,9 +87,9 @@ Native installation supports x64 Linux/Windows. Source TUI activation needs Linu
 Set `npm_config_cache` to a writable task-local directory when necessary.
 
 Test only what lives in this repository: `plugins/`, `extensions/`, their native loading, and `opencode.jsonc` policy.
-Never test npm-installed or other third-party plugins here, including Tool Inspector. Do not add unit or native tests that load, configure, or assert their behavior,
-and do not install them as dependencies to make such tests possible. Their behavior belongs in their owning
-repositories. Native fixtures load only local plugins and extensions.
+Never test npm-installed or other third-party plugins here, including Tool Inspector. Do not add unit or native
+tests that load, configure, or assert their behavior, and do not install them as dependencies to make such tests
+possible. Their behavior belongs in their owning repositories. Native fixtures load only local plugins and extensions.
 Do not add unit or native snapshot assertions for personal config shapes, fixed agent names/counts, model inventories,
 or exact permission maps. Use ad hoc reference and permission inspection during migrations.
 Report native loading separately from model-assisted execution.

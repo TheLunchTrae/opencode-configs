@@ -68,7 +68,7 @@ Keep plans and execution logs in conversation or an authorized task location. An
 
 ## Assessment guidance
 
-The following Reviewer Standards, Review Target, and Review Criteria apply only while assessing the requested suite.
+The following Reviewer standards, Review target, and Review criteria apply only while assessing the requested suite.
 Their read-only conduct does not apply to approved cleanup. Cleanup still requires the assigned role's edit permissions
 and reviewed authorization.
 
