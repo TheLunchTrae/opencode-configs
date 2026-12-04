@@ -12,7 +12,8 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 ## Configuration and prompts
 
 - Native agent files own prompts, modes, colors, models, and agent permissions.
-  `opencode.jsonc` owns global defaults, built-in agent settings and models, and native boundaries.
+  `opencode.jsonc` owns global defaults, built-in agent settings and models, plugin registrations, and native
+  boundaries.
   Write agent models as `provider/model#variant`; the variant sets the reasoning effort.
 - Preserve provider/model choices unless explicitly requested. Inspect installed dependencies and current native
   behavior before changing runtime assumptions. Do not infer loading or permissions from JSON parsing alone.
@@ -49,13 +50,13 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - Keep utility commands in the selected role. `/test-audit` explicitly invokes a fresh reviewer subagent.
   V2 runs it in the background and reports the result to the parent session.
   Preserve `$ARGUMENTS`, the native `/resume` selector, and `/resume-work` handoff behavior.
-- Register pinned Tool Inspector once, in `cli.json` `plugins` only. It has no server entrypoint.
+- Register pinned Tool Inspector once, in `opencode.jsonc` `plugins` only. It has a server part, and the CLI loads
+  its TUI part from the server's plugin list. `cli.json` loads only TUI parts, so Tool Inspector does not work there.
   OpenCode installs npm plugins from that list; do not add them to `package.json`.
   Keep runtime metadata out of provider request options. Do not add plugin-only agent keys or compatibility layers
   for removed roles.
 - Restart the server after editing prompts or native files. Existing sessions may retain model selections.
-- `/tools` is read-only. It omits MCP tools, and its agent access lists omit hidden agents such as `compaction`
-  and `title`.
+- `/tools` is read-only. It lists the built-in, plugin, and MCP tools registered for the project.
 - Keep GitHub/Playwright MCP typed and disabled without credential interpolation. Do not inspect secrets for verification.
   Set the delegation depth ceiling with `experimental.subagent_depth`. V2 ignores a top-level `subagent_depth`.
 - `cli.json` holds the terminal client settings, such as the theme. V2 ignores `tui.json` after `cli.json` exists.
