@@ -12,7 +12,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 ## Configuration and prompts
 
 - Native agent files own prompts, modes, colors, models, and agent permissions.
-  `opencode.jsonc` owns global defaults, built-in agent settings and models, plugin registrations, and native
+  `opencode.jsonc` owns global defaults, built-in agent settings and models, npm plugin registrations, and native
   boundaries.
   Write agent models as `provider/model#variant`; the variant sets the reasoning effort.
 - Preserve provider/model choices unless explicitly requested. Inspect installed dependencies and current native
@@ -52,6 +52,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   Preserve `$ARGUMENTS`, the native `/resume` selector, and `/resume-work` handoff behavior.
 - Register pinned Tool Inspector once, in `opencode.jsonc` `plugins` only. It has a server part, and the CLI loads
   its TUI part from the server's plugin list. `cli.json` loads only TUI parts, so Tool Inspector does not work there.
+  Tool Inspector 1.0 supports OpenCode 2.4.x only. Update its pin before the supported OpenCode range includes 2.5.
   OpenCode installs npm plugins from that list; do not add them to `package.json`.
   Keep runtime metadata out of provider request options. Do not add plugin-only agent keys or compatibility layers
   for removed roles.
