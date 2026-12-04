@@ -13,7 +13,7 @@ export function selectVersion(versions, range, mode) {
   return version;
 }
 
-/** Extracts the version from `opencode --version` output such as `opencode v2.4.3`. */
+/** Extracts the version from `opencode --version` output such as `opencode v2.4.4`. */
 export function parseVersionOutput(output) {
   return output
     .trim()

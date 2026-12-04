@@ -15,18 +15,18 @@
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
   },
   "engines": {
-    "opencode": "^2.4.3"
+    "opencode": "^2.4.4"
   },
   "dependencies": {
-    "@opencode/plugin": "^2.4.3",
+    "@opencode/plugin": "^2.4.4",
     "jsonc-parser": "3.3.1"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.4",
     "@eslint-community/eslint-plugin-eslint-comments": "4.7.2",
     "@eslint/js": "10.0.1",
-    "@opencode/client": "^2.4.3",
-    "@opencode/theme": "^2.4.3",
+    "@opencode/client": "^2.4.4",
+    "@opencode/theme": "^2.4.4",
     "@opentui/core": "0.9.12",
     "@opentui/keymap": "0.9.12",
     "@opentui/solid": "0.9.12",
