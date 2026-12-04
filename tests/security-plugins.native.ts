@@ -90,25 +90,37 @@ test('comment-guard blocks an edit that adds a conversation-referencing comment'
   assert.equal(await readFile(join(fixture.project, 'value.ts'), 'utf8'), original);
 });
 
-// block-secrets guards built-in tools. The Code Mode catalog does not list `read`, so a script cannot reach secret
-// files through it. scrub-secrets redacts the script result.
-test('Code Mode cannot call built-in file tools, and scrub-secrets redacts its output', async (t) => {
+// The repository config enables full Code Mode, which lists built-in tools such as `read` in the Code Mode catalog.
+// block-secrets must guard the calls that a script makes, and scrub-secrets redacts the script result.
+test('full Code Mode script calls pass through block-secrets, and scrub-secrets redacts the output', async (t) => {
   const code = [
     "const blocked = await tools.read({ path: '.env' }).then(String, (error) => String(error));",
-    `return { blocked, token: '${GITHUB_TOKEN}' };`,
+    "const allowed = await tools.read({ path: 'README.md' }).then(JSON.stringify, (error) => String(error));",
+    "const shellBlocked = await tools.shell({ command: 'cat .env', description: 'Print the env file' })",
+    '  .then(JSON.stringify, (error) => String(error));',
+    'const variable = await tools',
+    '  .shell({ command: \'printf "%s" "${FIXTURE_API_TOKEN-unset}"\', description: \'Print a fixture variable\' })',
+    '  .then(JSON.stringify, (error) => String(error));',
+    `return { blocked, allowed, shellBlocked, variable, token: '${GITHUB_TOKEN}' };`,
   ].join('\n');
   const provider = await startMockProvider({ name: 'execute', input: { code } });
   t.after(() => provider.close());
   const fixture = await nativeFixture(['block-secrets.ts', 'scrub-secrets.ts'], provider.baseURL, {
+    experimental: { full_codemode: true },
     permissions: [{ action: '*', resource: '*', effect: 'allow' }],
   });
   t.after(() => fixture.dispose());
   await writeFile(join(fixture.project, '.env'), `${FILE_SECRET}\n`);
+  await writeFile(join(fixture.project, 'README.md'), 'Readable fixture\n');
 
-  const result = await fixture.run('Run the script.');
+  const result = await fixture.run('Run the script.', { FIXTURE_API_TOKEN: ENV_SECRET });
   assertToolRan(result, provider.toolOffered());
   const [output] = provider.results();
-  assert.match(output, /Unknown tool 'read'/);
+  assert.match(output, /blocked by block-secrets plugin: read attempted to access \.env/);
+  assert.match(output, /Readable fixture/);
+  assert.match(output, /blocked by block-secrets plugin: shell command references \.env/);
+  assert.match(output, /output\W+unset/);
+  assert.doesNotMatch(output, new RegExp(ENV_SECRET));
   assert.match(output, /\[REDACTED:github-token\]/);
   assert.doesNotMatch(output, /SYNTHETIC_FILE_SECRET/);
   assert.doesNotMatch(output, new RegExp(GITHUB_TOKEN));

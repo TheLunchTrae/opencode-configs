@@ -60,6 +60,10 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - `/tools` is read-only. It lists the built-in, plugin, and MCP tools registered for the project.
 - Keep GitHub/Playwright MCP typed and disabled without credential interpolation. Do not inspect secrets for verification.
   Set the delegation depth ceiling with `experimental.subagent_depth`. V2 ignores a top-level `subagent_depth`.
+- Keep Code Mode on for every agent that uses tools. `experimental.full_codemode` adds the built-in tools to the Code
+  Mode catalog; without it, scripts reach only plugin, MCP, and OpenCode session tools. It is an experimental flag, so
+  check it after each OpenCode update. The catalog lists only the tools that the agent's rules allow. The native
+  `explore` rules deny `execute`, so its agent config allows it. `summary` and `title` deny all tools.
 - `cli.json` holds the terminal client settings, such as the theme. V2 ignores `tui.json` after `cli.json` exists.
   `themes/pink.json` uses the V1 theme format, which V2 still renders.
 
@@ -114,8 +118,9 @@ of a long word takes quadratic time. Blob ids, globs, brace expansion, and archi
 `plugins/scrub-secrets.ts` removes secret variables from agent shell commands through the shell `create.before` hook.
 No test shows that V2 runs this hook for terminal panels. It redacts completed tool results and failed tool errors,
 including the message of the original error cause. A class instance that holds a secret becomes a plain copy of its
-fields. Built-in tools such as `read` are not in the Code Mode catalog, so scripts cannot reach files through them.
-Plugin and MCP tools stay reachable from Code Mode; only result redaction covers them. It redacts the `execute` result.
+fields. With full Code Mode, scripts call built-in tools such as `read` and `shell`. block-secrets and the shell
+variable removal apply to those calls. Plugin and MCP tools are also reachable from Code Mode; only result redaction
+covers them. It redacts the `execute` result.
 It also drops hunk lines and binary patch data of denied paths from diff output. Keep hunk header counts and the
 non-hunk-line check as the hunk end, so a cut or combined hunk cannot hide the next `diff ` header. A denied hunk
 fails closed: lines after it drop until a new file, commit, or hunk header. Not redacted: `--graph`, indented,
