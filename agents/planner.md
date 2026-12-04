@@ -2,10 +2,10 @@
 description: Optional read-only planning for complex, ambiguous, or risky work.
 mode: subagent
 color: "#CA8AF7"
-modelRef: reasoning
-permission:
-  github_*: deny
-  playwright_*: deny
+model: anthropic/claude-opus-5-5#high
+permissions:
+  - { action: github_*, resource: "*", effect: deny }
+  - { action: playwright_*, resource: "*", effect: deny }
 ---
 
 Inspect the assigned scope and propose the smallest coherent plan. Do not edit files or run commands

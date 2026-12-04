@@ -1,71 +1,83 @@
-import type { TuiPluginApi } from '@opencode-ai/plugin/tui';
+import type { Plugin } from '@opencode/plugin/tui';
 import { realpath } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { isAbsolute, relative } from 'node:path';
 import { BranchError, BranchRepository } from './git.ts';
 
-export function embeddedRequest(request: Request): boolean {
-  const url = new URL(request.url);
+type Context = Plugin.Context;
+const requestTimeout = 10_000;
+const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const activityUnavailable = 'Activity unavailable. An agent could still be working.';
+
+/** Ends a server request after the timeout, or earlier when the plugin ends. */
+const requestSignal = (signal?: AbortSignal) =>
+  signal === undefined
+    ? AbortSignal.timeout(requestTimeout)
+    : AbortSignal.any([signal, AbortSignal.timeout(requestTimeout)]);
+
+/**
+ * Returns true when the server reports this host name and listens only on loopback addresses. A server that does not
+ * report a host name is not local, because a forwarded port can make a remote server look like a loopback server.
+ */
+export function localServer(info: { hostname?: string; urls: readonly string[] }, localHostname = hostname()) {
   return (
-    url.origin === 'http://opencode.internal' &&
-    !url.searchParams.has('workspace') &&
-    !request.headers.has('x-opencode-workspace')
+    info.hostname === localHostname &&
+    info.urls.length > 0 &&
+    info.urls.every((url) => URL.canParse(url) && loopbackHosts.has(new URL(url).hostname))
   );
 }
 
-export async function localDirectory(api: TuiPluginApi): Promise<string> {
-  const response = await api.client.path.get(
-    {},
-    { signal: AbortSignal.any([api.lifecycle.signal, AbortSignal.timeout(10_000)]) },
-  );
-  if (
-    Boolean(response.error) ||
-    response.data === undefined ||
-    !embeddedRequest(response.request) ||
-    process.argv.includes('attach')
-  ) {
-    throw new BranchError(
-      '/branches requires the local embedded OpenCode server. Attached or remote servers are not supported.',
-    );
+/**
+ * Returns the worktree directory when the server is local and its project location is the directory where this
+ * terminal started. The working directory of this process is the only value that does not come from the server.
+ */
+export async function localDirectory(
+  context: Context,
+  signal?: AbortSignal,
+  workingDirectory = process.cwd(),
+): Promise<string> {
+  const options = { signal: requestSignal(signal) };
+  const location = context.location ?? context.data.location.default();
+  if (location.workspaceID !== undefined) {
+    throw new BranchError('/branches does not support workspaces. Open OpenCode in the worktree root.');
   }
-  const directory = await realpath(response.data.directory);
-  if (directory !== (await realpath(process.cwd())) || directory !== (await realpath(api.state.path.directory))) {
-    throw new BranchError('Project location changed or is not local. Open OpenCode in the worktree root.');
+  const [server, resolved] = await Promise.all([
+    context.client.server.info(options),
+    context.client.location.get({ location: { directory: location.directory } }, options),
+  ]).catch(() => {
+    throw new BranchError('Could not read the OpenCode server location. Refresh and retry.');
+  });
+  if (!localServer(server)) {
+    throw new BranchError('/branches requires a local OpenCode server. Remote servers are not supported.');
+  }
+  const directory = await realpath(resolved.directory).catch(() => {
+    throw new BranchError('Project location is not available on this machine.');
+  });
+  const launched = await realpath(workingDirectory).catch(() => undefined);
+  if (directory !== launched || directory !== (await realpath(location.directory).catch(() => undefined))) {
+    throw new BranchError('Project location changed. Open OpenCode in the worktree root.');
   }
   return directory;
 }
 
-export async function activity(api: TuiPluginApi, directory: string): Promise<string> {
+export async function activity(context: Context, directory: string, signal?: AbortSignal): Promise<string> {
   try {
-    const options = { signal: AbortSignal.any([api.lifecycle.signal, AbortSignal.timeout(10_000)]) };
-    const [statuses, permissions, questions] = await Promise.all([
-      api.client.session.status({ directory }, options),
-      api.client.permission.list({ directory }, options),
-      api.client.question.list({ directory }, options),
+    const options = { signal: requestSignal(signal) };
+    const input = { location: { directory } };
+    const [running, permissions, forms] = await Promise.all([
+      context.client.session.active(options),
+      context.client.permission.request.list(input, options),
+      context.client.form.list(input, options),
     ]);
-    if (
-      Boolean(statuses.error) ||
-      Boolean(permissions.error) ||
-      Boolean(questions.error) ||
-      statuses.data === undefined ||
-      permissions.data === undefined ||
-      questions.data === undefined
-    ) {
-      return 'Activity unavailable. An agent could still be working.';
-    }
     const ids = new Set([
-      ...Object.entries(statuses.data)
-        .filter(([, status]) => status.type !== 'idle')
-        .map(([id]) => id),
+      ...Object.keys(running),
       ...permissions.data.map((item) => item.sessionID),
-      ...questions.data.map((item) => item.sessionID),
+      ...forms.data.map((item) => item.sessionID),
     ]);
     let active = 0;
     for (const sessionID of ids) {
-      const session = await api.client.session.get({ sessionID, directory }, options);
-      if (Boolean(session.error) || session.data === undefined) {
-        return 'Activity unavailable. An agent could still be working.';
-      }
-      const sessionDirectory = await realpath(session.data.directory);
+      const session = await context.client.session.get({ sessionID }, options);
+      const sessionDirectory = await realpath(session.location.directory);
       const within = relative(directory, sessionDirectory);
       if (within === '..' || within.startsWith('../') || within.startsWith('..\\') || isAbsolute(within)) {
         continue;
@@ -76,8 +88,8 @@ export async function activity(api: TuiPluginApi, directory: string): Promise<st
     }
     return active > 0
       ? `${active} active or waiting session(s) in this worktree. Wait for them to finish.`
-      : 'No active sessions reported for this directory instance.';
+      : 'No active sessions reported for this worktree.';
   } catch {
-    return 'Activity unavailable. An agent could still be working.';
+    return activityUnavailable;
   }
 }

@@ -1,159 +1,87 @@
-import type { TuiDialogSelectOption, TuiPluginApi } from '@opencode-ai/plugin/tui';
-import type { Session } from '@opencode-ai/sdk/v2';
-import { type Entry, PanelError, clean, hasResponseData, historyLimit } from './model.ts';
-import { dialogNavigation } from '../tui/navigation.ts';
+import type { SessionInfo } from '@opencode/client';
+import type { Plugin } from '@opencode/plugin/tui';
+import { type Entry, PanelError, clean, historyLimit } from './model.ts';
+import { type MenuItem, dialogNavigation } from '../tui/navigation.ts';
 
-export type Action = TuiDialogSelectOption<string> & { run?: () => void | Promise<void> };
+type Context = Plugin.Context;
+const requestTimeout = 15_000;
+
 export interface Snapshot {
-  session: Session;
+  session: SessionInfo;
   entries: Entry[];
+  current: Set<string>;
   limited: boolean;
 }
 
-export function currentSession(api: TuiPluginApi): string {
-  const route = api.route.current;
-  const id = route.name === 'session' ? route.params?.sessionID : undefined;
-  if (typeof id !== 'string') {
+export function currentSession(context: Context): string {
+  const route = context.ui.router.current();
+  if (route.type !== 'session') {
     throw new PanelError('Open a session before using this panel.');
   }
-  return id;
+  return route.sessionID;
 }
 
-export async function snapshot(api: TuiPluginApi, sessionID: string, signal = api.lifecycle.signal): Promise<Snapshot> {
-  const client = api.client;
-  const options = { signal: AbortSignal.any([signal, api.lifecycle.signal, AbortSignal.timeout(15_000)]) };
-  const [session, messages] = await Promise.all([
-    client.session.get({ sessionID }, options),
-    client.session.messages({ sessionID, limit: historyLimit }, options),
-  ]);
-  const requestFailed = Boolean(session.error) || Boolean(messages.error);
-  if (requestFailed || !hasResponseData(session.data) || !hasResponseData(messages.data)) {
+export async function snapshot(context: Context, sessionID: string): Promise<Snapshot> {
+  const options = { signal: AbortSignal.timeout(requestTimeout) };
+  try {
+    const [session, history, current] = await Promise.all([
+      context.client.session.get({ sessionID }, options),
+      context.client.message.list({ sessionID, limit: historyLimit, order: 'desc' }, options),
+      context.client.session.context({ sessionID }, options),
+    ]);
+    return {
+      session,
+      entries: history.data,
+      current: new Set(current.map((entry) => entry.id)),
+      limited: history.data.length >= historyLimit,
+    };
+  } catch {
     throw new PanelError('Could not read this session. It may have been deleted or the server is unavailable.');
   }
-  return { session: session.data, entries: messages.data, limited: messages.data.length >= historyLimit };
 }
 
-export function ui(api: TuiPluginApi) {
-  const navigation = dialogNavigation(api);
-  const run = (action: () => void | Promise<void>) => {
-    const client = api.client;
-    return Promise.resolve()
-      .then(() => {
-        if (api.lifecycle.signal.aborted || client !== api.client) {
-          return;
-        }
-        return action();
-      })
-      .catch((error: unknown) => {
-        if (api.lifecycle.signal.aborted || client !== api.client) {
-          return;
-        }
-        try {
-          api.ui.toast({
-            title: 'Session tools',
-            variant: 'error',
-            message:
-              error instanceof PanelError
-                ? error.message
-                : 'Could not complete the action. Check the session and server connection, then retry.',
-            duration: 6000,
-          });
-        } catch {
-          // Notifications are best effort. A UI failure must not reject a host callback.
-        }
+export function ui(context: Context) {
+  const report = (error: unknown) => {
+    try {
+      context.ui.toast.show({
+        title: 'Session tools',
+        variant: 'error',
+        message:
+          error instanceof PanelError
+            ? error.message
+            : 'Could not complete the action. Check the session and server connection, then retry.',
+        duration: 6000,
       });
-  };
-  const menu = (title: string, actions: readonly Action[] | (() => readonly Action[]), root = false) => {
-    if (api.lifecycle.signal.aborted) {
-      return;
+    } catch {
+      // Notifications are best effort. A UI failure must not reject a host callback.
     }
-    const items = () => (typeof actions === 'function' ? actions() : actions);
-    navigation.menu(
-      {
-        title,
-        placeholder: 'Search…',
-        get options() {
-          return [...items()];
-        },
-        onSelect: (option) => {
-          // eslint-disable-next-line @typescript-eslint/no-floating-promises -- run reports action failures through the UI.
-          void run(() =>
-            items()
-              .find((item) => item.value === option.value)
-              ?.run?.(),
-          );
-        },
-      },
-      root,
-    );
   };
-  const alert = (title: string, message: string) => {
-    if (api.lifecycle.signal.aborted) {
-      return;
-    }
-    navigation.alert({ title, message: clean(message, 30_000) });
-  };
+  const navigation = dialogNavigation(context, report);
+  const run = (action: () => void | Promise<void>) => Promise.resolve().then(action).catch(report);
+  const alert = (title: string, message: string) => navigation.alert(title, clean(message, 30_000));
   const value = async (title: string, message: string) => {
-    const revision = navigation.revision;
-    const client = api.client;
-    const route = api.route.current;
-    const sessionID = route.name === 'session' ? route.params?.sessionID : undefined;
-    const directory = api.state.path.directory;
-    const worktree = api.state.path.worktree;
+    const active = navigation.current();
     const { valueViewer } = await import('../tui/value-view.ts');
-    const render = await valueViewer(api);
-    const current = api.route.current;
-    if (
-      api.lifecycle.signal.aborted ||
-      revision !== navigation.revision ||
-      client !== api.client ||
-      directory !== api.state.path.directory ||
-      worktree !== api.state.path.worktree ||
-      current.name !== route.name ||
-      (current.name === 'session' && current.params?.sessionID !== sessionID)
-    ) {
-      return;
+    const show = await valueViewer(context);
+    if (active()) {
+      await navigation.tracked(() => show(title, message));
     }
-    navigation.show(() => render(title, message));
   };
-  const prompt = (title: string, value: string, save: (text: string) => void | Promise<void>) => {
-    if (api.lifecycle.signal.aborted) {
-      return;
-    }
-    navigation.prompt({
-      title,
-      value,
-      onConfirm: (text) => {
-        // eslint-disable-next-line @typescript-eslint/no-floating-promises -- run reports action failures through the UI.
-        void run(() => save(text));
-      },
-    });
+  /** Closes the open views and starts the action as a new root view. */
+  const restart = (action: () => Promise<void>) => {
+    navigation.reset();
+    // eslint-disable-next-line @typescript-eslint/no-floating-promises -- run reports action failures through the UI.
+    void run(action);
   };
-  const command = (
-    name: string,
-    title: string,
-    slashName: string,
-    category: string,
-    action: () => void | Promise<void>,
-  ) => {
-    api.keymap.registerLayer({
-      commands: [
-        {
-          name,
-          title,
-          category,
-          namespace: 'palette',
-          slashName,
-          run: () => {
-            navigation.reset();
-            return run(action);
-          },
-        },
-      ],
-    });
+  const command = (id: string, title: string, slashName: string, group: string, action: () => Promise<void>) => {
+    context.keymap.layer(() => ({
+      commands: [{ id, title, group, palette: true, slash: { name: slashName }, run: () => restart(action) }],
+    }));
   };
-  return { run, menu, alert, value, prompt, command, navigation };
+  return { run, restart, menu: navigation.menu, alert, value, command, navigation };
 }
+
+export type { MenuItem };
 
 export function historyNote(value: Snapshot): string {
   return value.limited ? `Recent ${historyLimit} messages; older evidence is not loaded.` : 'Loaded session history.';

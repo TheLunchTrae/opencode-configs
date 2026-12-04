@@ -1,6 +1,6 @@
 ---
 description: Validate a saved task checkpoint and identify the next authorized action.
-subtask: false
+subagent: false
 ---
 
 Use the checkpoint skill to resume from the handoff identified below.

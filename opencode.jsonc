@@ -1,12 +1,14 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugin": ["@lunchbox-labs/opencode-model-profiles@0.3.2", "@lunchbox-labs/opencode-prompt-composer@0.3.1"],
+  "plugins": ["@lunchbox-labs/opencode-tool-inspector@1.0.0"],
   "shell": "C:/Program Files/Git/bin/bash.exe",
-  "disabled_providers": ["opencode"],
-  "model": "openai/gpt-6-astra",
-  "small_model": "openai/gpt-6-luna",
-  "subagent_depth": 2,
+  "policies": [{ "action": "provider.use", "resource": "opencode", "effect": "deny" }],
+  "model": "anthropic/claude-opus-5-5",
   "default_agent": "builder",
+  "experimental": {
+    "subagent_depth": 2,
+    "full_codemode": true
+  },
   "references": {
     "agent-references": {
       "path": "./references/agent",
@@ -15,97 +17,76 @@
     }
   },
   "mcp": {
-    "github": {
-      "type": "remote",
-      "url": "https://api.githubcopilot.com/mcp/",
-      "enabled": false,
-      "oauth": false
-    },
-    "playwright": {
-      "type": "local",
-      "command": ["npx", "@playwright/mcp@latest"],
-      "enabled": false
+    "servers": {
+      "github": {
+        "type": "remote",
+        "url": "https://api.githubcopilot.com/mcp/",
+        "disabled": true,
+        "oauth": false
+      },
+      "playwright": {
+        "type": "local",
+        "command": ["npx", "@playwright/mcp@latest"],
+        "disabled": true
+      }
     }
   },
-  "permission": {
-    "read": {
-      "secrets": "deny",
-      "secrets/*": "deny",
-      "*/secrets": "deny",
-      "*/secrets/*": "deny"
-    },
-    "bash": {
-      "git commit *": "ask",
-      "git push *": "ask",
-      "git stash *": "ask",
-      "git checkout *": "ask",
-      "sudo *": "ask",
-      "rm -rf*": "deny",
-      "rm -fr*": "deny",
-      "git reset --hard*": "deny",
-      "git clean *": "deny",
-      "git filter-branch *": "deny",
-      "git filter-repo *": "deny",
-      "gh pr merge *": "deny",
-      "gh repo delete *": "deny",
-      "npm publish *": "deny",
-      "pnpm publish *": "deny",
-      "npm unpublish *": "deny",
-      "kubectl delete *": "deny"
-    },
-    "edit": {
-      "*": "deny"
-    },
-    "task": {
-      "*": "deny"
-    },
-    "github_*": "ask",
-    "playwright_*": "ask"
-  },
-  "agent": {
+  "permissions": [
+    { "action": "external_directory", "resource": "*", "effect": "ask" },
+    { "action": "read", "resource": "secrets", "effect": "deny" },
+    { "action": "read", "resource": "secrets/*", "effect": "deny" },
+    { "action": "read", "resource": "*/secrets", "effect": "deny" },
+    { "action": "read", "resource": "*/secrets/*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit *", "effect": "ask" },
+    { "action": "shell", "resource": "git push *", "effect": "ask" },
+    { "action": "shell", "resource": "git stash *", "effect": "ask" },
+    { "action": "shell", "resource": "git checkout *", "effect": "ask" },
+    { "action": "shell", "resource": "sudo *", "effect": "ask" },
+    { "action": "shell", "resource": "rm -rf*", "effect": "deny" },
+    { "action": "shell", "resource": "rm -fr*", "effect": "deny" },
+    { "action": "shell", "resource": "git reset --hard*", "effect": "deny" },
+    { "action": "shell", "resource": "git clean *", "effect": "deny" },
+    { "action": "shell", "resource": "git filter-branch *", "effect": "deny" },
+    { "action": "shell", "resource": "git filter-repo *", "effect": "deny" },
+    { "action": "shell", "resource": "gh pr merge *", "effect": "deny" },
+    { "action": "shell", "resource": "gh repo delete *", "effect": "deny" },
+    { "action": "shell", "resource": "npm publish *", "effect": "deny" },
+    { "action": "shell", "resource": "pnpm publish *", "effect": "deny" },
+    { "action": "shell", "resource": "npm unpublish *", "effect": "deny" },
+    { "action": "shell", "resource": "kubectl delete *", "effect": "deny" },
+    { "action": "edit", "resource": "*", "effect": "deny" },
+    { "action": "subagent", "resource": "*", "effect": "deny" },
+    { "action": "github_*", "resource": "*", "effect": "ask" },
+    { "action": "playwright_*", "resource": "*", "effect": "ask" }
+  ],
+  "agents": {
     "build": {
-      "disable": true
+      "disabled": true
     },
     "plan": {
-      "disable": true
+      "disabled": true
     },
     "general": {
       "color": "#8AF793",
-      "permission": {
-        "edit": {
-          "*": "allow"
-        }
-      }
+      "model": "anthropic/claude-sonnet-5-5#medium",
+      "permissions": [{ "action": "edit", "resource": "*", "effect": "allow" }]
     },
     "explore": {
-      "color": "#8AEEF7"
+      "color": "#8AEEF7",
+      "model": "anthropic/claude-haiku-5-5#medium",
+      "permissions": [{ "action": "execute", "resource": "*", "effect": "allow" }]
     },
     "summary": {
-      "permission": {
-        "edit": {
-          "*": "ask"
-        }
-      }
+      "model": "anthropic/claude-sonnet-5-5#medium",
+      "permissions": [{ "action": "edit", "resource": "*", "effect": "ask" }]
     },
     "compaction": {
-      "options": {
-        "reasoningEffort": "medium"
-      },
-      "permission": {
-        "edit": {
-          "*": "ask"
-        }
-      }
+      "model": "anthropic/claude-sonnet-5-5#medium",
+      "permissions": [{ "action": "edit", "resource": "*", "effect": "ask" }]
     },
     "title": {
-      "options": {
-        "reasoningEffort": "low"
-      },
-      "permission": {
-        "edit": {
-          "*": "ask"
-        }
-      }
+      "model": "anthropic/claude-haiku-5-5#low",
+      "permissions": [{ "action": "edit", "resource": "*", "effect": "ask" }]
     }
   },
   "watcher": {

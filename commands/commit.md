@@ -1,6 +1,6 @@
 ---
 description: "Stage and commit changes"
-subtask: false
+subagent: false
 ---
 
 Use the commit skill.

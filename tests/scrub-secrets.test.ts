@@ -1,11 +1,12 @@
-import type { PluginInput } from '@opencode-ai/plugin';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, afterEach, before, beforeEach, describe, it, mock } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 
-import { ScrubSecretsPlugin } from '../plugins/scrub-secrets.ts';
+import { Error as ToolError } from '@opencode/plugin/promise/tool';
+import plugin from '../plugins/scrub-secrets.ts';
+import { setupPlugin } from './plugin-context.ts';
 
 // Synthetic values only. They match credential formats but are not real credentials.
 const body = `QUFBQXN5bnRoZXRpYy${'A'.repeat(46)}`;
@@ -33,12 +34,20 @@ const variables = {
 const saved = new Map<string, string | undefined>();
 
 const create = async () => {
-  const showToast = mock.fn(async () => ({ data: undefined }));
-  const hooks = await ScrubSecretsPlugin({ client: { tui: { showToast } } } as unknown as PluginInput);
-  const env = hooks['shell.env'];
-  const after = hooks['tool.execute.after'];
-  assert.ok(env !== undefined && after !== undefined);
-  return { env, after, showToast };
+  const { run } = await setupPlugin(plugin);
+  const env = async (output: { env: Record<string, string | undefined> }) => {
+    await run('shell.create.before', { command: 'true', cwd: '/project', timeout: 1000, shell: 'bash', ...output });
+  };
+  // Runs the hook on a completed result and copies the redacted fields back onto `output` for assertions.
+  const after = async (tool: string, output: unknown) => {
+    const event = await run('tool.execute.after', { tool, status: 'completed', result: output, codemode: false });
+    if (typeof output === 'object' && output !== null) {
+      Object.assign(output, event.result);
+    }
+  };
+  const failed = async (error: ToolError) =>
+    (await run('tool.execute.after', { tool: 'shell', status: 'error', error, codemode: false })).error;
+  return { env, after, failed };
 };
 
 describe('scrub-secrets plugin', () => {
@@ -68,30 +77,69 @@ describe('scrub-secrets plugin', () => {
     saved.clear();
   });
 
-  it('blanks credential variables for agent shell calls', async () => {
+  it('removes credential variables from shell commands', async () => {
     const { env } = await create();
-    const output = { env: {} as Record<string, string> };
-    await env({ cwd: '/project', sessionID: 'session', callID: 'call' }, output);
-    assert.equal(output.env.SCRUB_TEST_API_TOKEN, '');
-    assert.equal(output.env.SCRUB_TEST_DATABASE_URL, '');
-    assert.equal('SCRUB_TEST_TOKENIZERS_PARALLELISM' in output.env, false);
-    assert.equal('SCRUB_TEST_ALLOWED_TOKEN' in output.env, false);
-    assert.equal('PASSWORD_STORE_DIR' in output.env, false);
-    assert.equal('SCRUB_TEST_IDENTITY_TOKEN_FILE' in output.env, false);
-    assert.equal('SCRUB_TEST_APPLICATION_CREDENTIALS' in output.env, false);
-    assert.equal(output.env.SCRUB_TEST_SHORT_PASSWORD, '');
-    assert.equal(output.env.SCRUB_TEST_SLASH_SECRET, '');
+    const output = { env: { ...variables, PATH: '/usr/bin' } as Record<string, string | undefined> };
+    await env(output);
+    for (const name of [
+      'SCRUB_TEST_API_TOKEN',
+      'SCRUB_TEST_DATABASE_URL',
+      'SCRUB_TEST_SHORT_PASSWORD',
+      'SCRUB_TEST_SLASH_SECRET',
+    ]) {
+      assert.ok(name in output.env, name);
+      assert.equal(output.env[name], undefined, name);
+    }
+    for (const name of [
+      'SCRUB_TEST_TOKENIZERS_PARALLELISM',
+      'SCRUB_TEST_ALLOWED_TOKEN',
+      'PASSWORD_STORE_DIR',
+      'SCRUB_TEST_IDENTITY_TOKEN_FILE',
+      'SCRUB_TEST_APPLICATION_CREDENTIALS',
+      'PATH',
+    ]) {
+      assert.notEqual(output.env[name], undefined, name);
+    }
   });
 
-  it('leaves terminal panels without a session unchanged', async () => {
-    const { env } = await create();
-    const output = { env: {} as Record<string, string> };
-    await env({ cwd: '/project' }, output);
-    assert.deepEqual(output.env, {});
+  it('redacts failed tool errors that contain credentials', async () => {
+    const { failed } = await create();
+    const redacted = await failed(new ToolError({ message: `exit 1: ${fake.github}`, metadata: { env: fake.env } }));
+    assert.ok(redacted instanceof ToolError);
+    assert.equal(redacted.message, 'exit 1: [REDACTED:github-token]');
+    assert.deepEqual(redacted.metadata, { env: '[REDACTED:env:SCRUB_TEST_API_TOKEN]' });
+
+    const ordinary = new ToolError({ message: 'exit 1: not found' });
+    assert.equal(await failed(ordinary), ordinary);
+
+    const caused = await failed(new ToolError({ message: 'exit 1', error: new Error(`cause ${fake.github}`) }));
+    assert.ok(caused instanceof ToolError);
+    assert.ok(caused.error instanceof Error);
+    assert.equal(caused.error.message, 'cause [REDACTED:github-token]');
+  });
+
+  it('redacts class instances only when they hold a secret', async () => {
+    const { after } = await create();
+    class Structured {
+      readonly token: string;
+      readonly count = 1;
+      constructor(token: string) {
+        this.token = token;
+      }
+    }
+    const leaking = { output: new Structured(`value ${fake.github}`) };
+    await after('mcp_tool', leaking);
+    assert.deepEqual(leaking.output, { token: 'value [REDACTED:github-token]', count: 1 });
+
+    const clean = new Structured('ordinary');
+    const ordinary = { output: clean, bytes: new Uint8Array([1, 2]) };
+    await after('mcp_tool', ordinary);
+    assert.equal(ordinary.output, clean);
+    assert.ok(ordinary.bytes instanceof Uint8Array);
   });
 
   it('redacts credential formats, environment values, and URL passwords from output', async () => {
-    const { after, showToast } = await create();
+    const { after } = await create();
     const text = [
       `token=${fake.github}`,
       `aws=${fake.aws}`,
@@ -103,7 +151,7 @@ describe('scrub-secrets plugin', () => {
       'other=mysql://root:other-synthetic-password@localhost/app',
     ].join('\n');
     const output = { title: '', output: text, metadata: { output: text } };
-    await after({ tool: 'bash', sessionID: 'session', callID: 'call', args: {} }, output);
+    await after('shell', output);
     for (const value of [
       fake.github,
       fake.aws,
@@ -120,16 +168,14 @@ describe('scrub-secrets plugin', () => {
     assert.match(output.output, /\[REDACTED:env:SCRUB_TEST_API_TOKEN\]/);
     assert.match(output.output, /\[REDACTED:env:SCRUB_TEST_DATABASE_URL\]/);
     assert.match(output.output, /mysql:\/\/root:\[REDACTED:url-password\]@localhost/);
-    assert.equal(showToast.mock.callCount(), 1);
   });
 
   it('leaves ordinary output and the toast untouched', async () => {
-    const { after, showToast } = await create();
+    const { after } = await create();
     const text = 'sk-short\nTOKENIZERS_PARALLELISM=false\nhttps://example.invalid/path\nkept-for-tools';
     const output = { title: '', output: text, metadata: {} };
-    await after({ tool: 'read', sessionID: 'session', callID: 'call', args: {} }, output);
+    await after('read', output);
     assert.equal(output.output, text);
-    assert.equal(showToast.mock.callCount(), 0);
   });
 
   it('redacts MCP content and tolerates missing results', async () => {
@@ -141,12 +187,12 @@ describe('scrub-secrets plugin', () => {
       ],
       structuredContent: { nested: { key: fake.aws } },
     };
-    await after({ tool: 'github_get_file', sessionID: 's', callID: 'c', args: {} }, output as never);
+    await after('github_get_file', output);
     const text = JSON.stringify(output);
     for (const value of [fake.github, fake.jwt, fake.aws]) {
       assert.equal(text.includes(value), false, value);
     }
-    await after({ tool: 'task', sessionID: 's', callID: 'c', args: {} }, undefined as never);
+    await after('task', undefined);
   });
 
   it('redacts ordinary data, blob, and attachment fields in structured results', async () => {
@@ -162,7 +208,7 @@ describe('scrub-secrets plugin', () => {
       },
       metadata: { data: fake.env },
     };
-    await after({ tool: 'mcp_tool', sessionID: 's', callID: 'c', args: {} }, output as never);
+    await after('mcp_tool', output);
     assert.deepEqual(output.structuredContent, {
       data: { token: '[REDACTED:github-token]' },
       blob: '[REDACTED:aws-access-key]',
@@ -188,7 +234,7 @@ describe('scrub-secrets plugin', () => {
         { type: 'file', mime: 'image/png', url: `data:image/png;base64,${payload}`, filename: fake.github },
       ],
     };
-    await after({ tool: 'mcp_tool', sessionID: 's', callID: 'c', args: {} }, output as never);
+    await after('mcp_tool', output);
     assert.equal(output.content[0]?.data, payload);
     assert.equal(output.content[1]?.data, payload);
     assert.equal(output.content[2]?.resource?.blob, payload);
@@ -205,7 +251,7 @@ describe('scrub-secrets plugin', () => {
       `-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\n${body}\n-----END RSA PRIVATE KEY-----`,
     ]) {
       const output = { title: '', output: text, metadata: {} };
-      await after({ tool: 'read', sessionID: 's', callID: 'c', args: {} }, output);
+      await after('read', output);
       assert.doesNotMatch(output.output, /QUFBQXN5bnRoZXRpYy/, text);
     }
   });
@@ -219,7 +265,7 @@ describe('scrub-secrets plugin', () => {
       lines.map((line, index) => `  Line ${String(index + 3)}: ${line}`).join('\n'),
     ]) {
       const output = { title: '', output: text, metadata: {} };
-      await after({ tool: 'read', sessionID: 's', callID: 'c', args: {} }, output);
+      await after('read', output);
       assert.doesNotMatch(output.output, /QUFBQXN5bnRoZXRpYy/, text);
     }
   });
@@ -230,13 +276,13 @@ describe('scrub-secrets plugin', () => {
     for (const text of [line.repeat(14_000), `${line.repeat(14_000)}-----END PRIVATE KEY-----\n`]) {
       const output = { title: '', output: text, metadata: {} };
       const started = performance.now();
-      await after({ tool: 'mcp_tool', sessionID: 's', callID: 'c', args: {} }, output);
+      await after('mcp_tool', output);
       assert.ok(performance.now() - started < 1000, `took ${String(performance.now() - started)} ms`);
     }
   });
 
   it('leaves code that only mentions key markers readable', async () => {
-    const { after, showToast } = await create();
+    const { after } = await create();
     const text = [
       "1: if (pem.startsWith('-----BEGIN PRIVATE KEY-----')) {",
       '2:   return parse(pem);',
@@ -245,21 +291,20 @@ describe('scrub-secrets plugin', () => {
       '5: export default footer;',
     ].join('\n');
     const output = { title: '', output: text, metadata: {} };
-    await after({ tool: 'read', sessionID: 's', callID: 'c', args: {} }, output);
+    await after('read', output);
     assert.equal(output.output, text);
-    assert.equal(showToast.mock.callCount(), 0);
   });
 
   it('keeps short environment values in ordinary text and redacts empty-user URL passwords', async () => {
     const { after } = await create();
     const output = { title: '', output: 'database: postgres\nhttps://:synthetic-url-token@host.invalid', metadata: {} };
-    await after({ tool: 'read', sessionID: 's', callID: 'c', args: {} }, output);
+    await after('read', output);
     assert.match(output.output, /database: postgres/);
     assert.doesNotMatch(output.output, /synthetic-url-token/);
   });
 
   it('drops hunks of denied files from Git and unified diffs', async () => {
-    const { after, showToast } = await create();
+    const { after } = await create();
     const text = [
       'commit 0123456789abcdef0123456789abcdef01234567',
       'Author: Test <test@example.invalid>',
@@ -305,7 +350,7 @@ describe('scrub-secrets plugin', () => {
       '+new readme',
     ].join('\n');
     const output = { title: '', output: text, metadata: { output: text } };
-    await after({ tool: 'bash', sessionID: 's', callID: 'c', args: {} }, output);
+    await after('shell', output);
     for (const value of ['synthetic-diff', 'TcmZQzU', 'HcmV?d']) {
       assert.equal(output.output.includes(value), false, value);
       assert.equal(output.metadata.output.includes(value), false, value);
@@ -320,7 +365,6 @@ describe('scrub-secrets plugin', () => {
     ]) {
       assert.ok(output.output.includes(kept), kept);
     }
-    assert.equal(showToast.mock.callCount(), 1);
   });
 
   it('drops denied files in header-less patches and CRLF output', async () => {
@@ -338,7 +382,7 @@ describe('scrub-secrets plugin', () => {
       '+KEY=synthetic-crlf-new',
     ].join('\r\n');
     const output = { title: '', output: text, metadata: {} };
-    await after({ tool: 'bash', sessionID: 's', callID: 'c', args: {} }, output);
+    await after('shell', output);
     assert.doesNotMatch(output.output, /synthetic-crlf/);
     assert.match(output.output, /-old line\r\n\+new line/);
   });
@@ -378,7 +422,7 @@ describe('scrub-secrets plugin', () => {
       'abcdef0123456789abcdef0123456789abcdef01',
     ].join('\n');
     const output = { title: '', output: text, metadata: {} };
-    await after({ tool: 'bash', sessionID: 's', callID: 'c', args: {} }, output);
+    await after('shell', output);
     assert.doesNotMatch(output.output, /synthetic-|LcmZQzU/);
     assert.match(output.output, /^@@@ -1,2 -1,2 \+1,2 @@@\n\[REDACTED:secret-file-diff\]$/m);
     assert.match(output.output, /\nabcdef0123456789abcdef0123456789abcdef01$/);
@@ -402,7 +446,7 @@ describe('scrub-secrets plugin', () => {
       '+new line',
     ].join('\n');
     const output = { title: '', output: text, metadata: {} };
-    await after({ tool: 'bash', sessionID: 's', callID: 'c', args: {} }, output);
+    await after('shell', output);
     assert.doesNotMatch(output.output, /synthetic-/);
     assert.match(output.output, /\ncommit 0123456789abcdef0123456789abcdef01234567\n/);
     assert.match(output.output, /-old line\n\+new line$/);
@@ -433,7 +477,7 @@ describe('scrub-secrets plugin', () => {
       '+new line',
     ].join('\n');
     const output = { title: '', output: text, metadata: {} };
-    await after({ tool: 'bash', sessionID: 's', callID: 'c', args: {} }, output);
+    await after('shell', output);
     assert.doesNotMatch(output.output, /synthetic-/);
     assert.match(
       output.output,
@@ -446,7 +490,7 @@ describe('scrub-secrets plugin', () => {
     const next = 'diff --git a/README.md b/README.md';
     const text = ['diff --git a/.env b/.env', '@@ -1 +1 @@ K=synthetic-crlf', '-K=a', '+K=b', next].join('\r\n');
     const output = { title: '', output: text, metadata: {} };
-    await after({ tool: 'bash', sessionID: 's', callID: 'c', args: {} }, output);
+    await after('shell', output);
     assert.equal(
       output.output,
       ['diff --git a/.env b/.env', '@@ -1 +1 @@', '[REDACTED:secret-file-diff]', next].join('\r\n'),
@@ -454,7 +498,7 @@ describe('scrub-secrets plugin', () => {
   });
 
   it('leaves diffs of ordinary files and other @@ text unchanged', async () => {
-    const { after, showToast } = await create();
+    const { after } = await create();
     const text = [
       '@@ decorator text',
       'diff --git a/.env.example b/.env.example',
@@ -465,16 +509,31 @@ describe('scrub-secrets plugin', () => {
       '+KEY=new-placeholder',
     ].join('\n');
     const output = { title: '', output: text, metadata: {} };
-    await after({ tool: 'bash', sessionID: 's', callID: 'c', args: {} }, output);
+    await after('shell', output);
     assert.equal(output.output, text);
-    assert.equal(showToast.mock.callCount(), 0);
   });
 
-  it('still redacts when the toast fails', async () => {
-    const showToast = mock.fn(async () => Promise.reject(new Error('no tui')));
-    const hooks = await ScrubSecretsPlugin({ client: { tui: { showToast } } } as unknown as PluginInput);
-    const output = { title: '', output: fake.github, metadata: {} };
-    await hooks['tool.execute.after']?.({ tool: 'grep', sessionID: 's', callID: 'c', args: {} }, output);
-    assert.equal(output.output, '[REDACTED:github-token]');
+  it('redacts V2 content strings and text parts while keeping file data URLs', async () => {
+    const { after } = await create();
+    const payload = fake.aws;
+    const output = {
+      content: [
+        { type: 'text', text: `token ${fake.github}` },
+        { type: 'file', mime: 'image/png', uri: `data:image/png;base64,${payload}`, name: fake.github },
+      ],
+      output: { nested: fake.jwt },
+    };
+    await after('read', output);
+    assert.deepEqual(output, {
+      content: [
+        { type: 'text', text: 'token [REDACTED:github-token]' },
+        { type: 'file', mime: 'image/png', uri: `data:image/png;base64,${payload}`, name: '[REDACTED:github-token]' },
+      ],
+      output: { nested: '[REDACTED:jwt]' },
+    });
+
+    const text = { content: `token ${fake.github}` };
+    await after('shell', text);
+    assert.equal(text.content, 'token [REDACTED:github-token]');
   });
 });

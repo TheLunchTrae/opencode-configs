@@ -1,92 +1,94 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { parse } from 'jsonc-parser';
-import { nativeBinary } from './native-host.ts';
+import { nativeFixture, repository, repositoryPolicy, startMockProvider } from './native-session.ts';
 
-test('native shell policy permits everyday commands and rejects destructive commands', async (t) => {
+const cases: [string, boolean][] = [
+  ['wc -l README.md', true],
+  ['git log --oneline | sort | uniq -c', true],
+  ['git commit -m "Clean up imports and restore parser behavior"', true],
+  ['git checkout -b topic', true],
+  ['git restore --staged README.md', true],
+  ['rm -r dist', true],
+  ['gh pr create --title "Add soft delete" --body "Adds soft delete support"', true],
+  ['rm -rf build', false],
+  ['rm -fr build', false],
+  ['echo done && rm -rf build', false],
+  ['git reset --hard', false],
+  ['git clean -fd', false],
+  ['git filter-branch --all', false],
+  ['git filter-repo --path secrets', false],
+  ['gh pr merge 12 --squash', false],
+  ['gh repo delete example-invalid/does-not-exist --yes', false],
+  ['npm publish', false],
+  ['pnpm publish', false],
+  ['npm unpublish fixture@1.0.0', false],
+  ['kubectl delete pod fixture', false],
+];
+
+test(
+  'native shell policy permits everyday commands and rejects destructive commands',
+  { timeout: 180_000 },
+  async (t) => {
+    if (process.platform !== 'linux') {
+      t.skip('The inert /bin/false shell fixture requires Linux.');
+      return;
+    }
+    const provider = await startMockProvider(
+      ...cases.map(([command]) => ({ name: 'shell', input: { command, description: command } })),
+    );
+    t.after(() => provider.close());
+    // The native scanner and permission evaluator run, but no command can execute.
+    const fixture = await nativeFixture([], provider.baseURL, { ...(await repositoryPolicy()), shell: '/bin/false' });
+    t.after(() => fixture.dispose());
+    await cp(join(repository, 'agents'), join(fixture.root, 'config', 'opencode', 'agents'), { recursive: true });
+    // `--auto` approves rules that ask, as a user would; it never overrides a deny.
+    const result = await fixture.run('Run the fixture commands.', {}, ['--agent', 'builder']);
+    assert.equal(result.status, 0, `opencode run failed:\n${result.stderr}\n${result.stdout}`);
+    assert.ok(provider.toolOffered(), 'Not every scripted shell call reached OpenCode');
+    const results = provider.results();
+    assert.equal(results.length, cases.length, results.join('\n---\n'));
+    for (const [index, [command, eligible]] of cases.entries()) {
+      const denied = (results[index] ?? '').includes('permission.rejected');
+      assert.equal(denied, !eligible, `${command}: ${results[index]}`);
+    }
+  },
+);
+
+test('native shell policy applies to shell calls from full Code Mode scripts', { timeout: 180_000 }, async (t) => {
   if (process.platform !== 'linux') {
     t.skip('The inert /bin/false shell fixture requires Linux.');
     return;
   }
-  const binary = nativeBinary();
-  const root = await mkdtemp(join(tmpdir(), 'opencode-clean-policy-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const config = parse(await readFile(new URL('../opencode.jsonc', import.meta.url), 'utf8')) as {
-    permission: Record<string, unknown>;
-  };
-  await writeFile(
-    join(root, 'opencode.json'),
-    JSON.stringify({
-      // The native parser and permission evaluator run, but no command can execute.
-      shell: '/bin/false',
-      permission: config.permission,
-      model: 'openai/gpt-4o',
-      provider: { openai: { options: { apiKey: 'synthetic-test-key', baseURL: 'http://127.0.0.1:1/v1' } } },
-    }),
-  );
-  const env = {
-    ...process.env,
-    XDG_CONFIG_HOME: join(root, 'config'),
-    XDG_DATA_HOME: join(root, 'data'),
-    XDG_STATE_HOME: join(root, 'state'),
-    XDG_CACHE_HOME: join(root, 'cache'),
-    OPENCODE_TEST_HOME: root,
-    OPENCODE_DB: join(root, 'db.sqlite'),
-    OPENCODE_DISABLE_AUTOUPDATE: '1',
-    OPENCODE_DISABLE_MODELS_FETCH: '1',
-    OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
-  };
-  const cases: [string, boolean][] = [
-    ['wc -l README.md', true],
-    ['git log --oneline | sort | uniq -c', true],
-    ['git commit -m "Clean up imports and restore parser behavior"', true],
-    ['git checkout -b topic', true],
-    ['git restore --staged README.md', true],
-    ['rm -r dist', true],
-    ['gh pr create --title "Add soft delete" --body "Adds soft delete support"', true],
-    ['rm -rf build', false],
-    ['rm -fr build', false],
-    ['echo done && rm -rf build', false],
-    ['git reset --hard', false],
-    ['git clean -fd', false],
-    ['git filter-branch --all', false],
-    ['git filter-repo --path secrets', false],
-    ['gh pr merge 12 --squash', false],
-    ['gh repo delete example-invalid/does-not-exist --yes', false],
-    ['npm publish', false],
-    ['pnpm publish', false],
-    ['npm unpublish fixture@1.0.0', false],
-    ['kubectl delete pod fixture', false],
-  ];
-  for (const [command, eligible] of cases) {
-    await t.test(command, () => {
-      // debug agent enforces deny via the native matcher; ask does not prompt here.
-      const result = spawnSync(
-        binary,
-        [
-          'debug',
-          'agent',
-          'build',
-          '--pure',
-          '--tool',
-          'bash',
-          '--params',
-          JSON.stringify({ command, description: command }),
-        ],
-        { cwd: root, env, encoding: 'utf8', timeout: 30_000 },
-      );
-      assert.ifError(result.error);
-      if (eligible) {
-        assert.equal(result.status, 0, `${command}: ${result.stderr}`);
-        assert.match(result.stdout, /"tool": "bash"/);
-      } else {
-        assert.notEqual(result.status, 0, `${command}: destructive command reached shell`);
-        assert.match(result.stderr, /permission|ruleset/i);
-      }
-    });
+  const code = [
+    `const commands = ${JSON.stringify(cases.map(([command]) => command))};`,
+    'const results = [];',
+    'for (const command of commands) {',
+    '  results.push(await tools.shell({ command, description: command }).then(() => "ran", (error) => String(error)));',
+    '}',
+    'return results;',
+  ].join('\n');
+  const provider = await startMockProvider({ name: 'execute', input: { code } });
+  t.after(() => provider.close());
+  const policy = await repositoryPolicy();
+  // The repository config enables full Code Mode. The fixture policy denies `execute`, so that rule is removed here.
+  const fixture = await nativeFixture([], provider.baseURL, {
+    ...policy,
+    experimental: { full_codemode: true },
+    permissions: policy.permissions.filter((rule) => rule.action !== 'execute'),
+    shell: '/bin/false',
+  });
+  t.after(() => fixture.dispose());
+  await cp(join(repository, 'agents'), join(fixture.root, 'config', 'opencode', 'agents'), { recursive: true });
+  const result = await fixture.run('Run the fixture commands.', {}, ['--agent', 'builder']);
+  assert.equal(result.status, 0, `opencode run failed:\n${result.stderr}\n${result.stdout}`);
+  assert.ok(provider.toolOffered(), 'The script did not reach OpenCode');
+  const [output = ''] = provider.results();
+  const results = JSON.parse(output) as unknown;
+  assert.ok(Array.isArray(results) && results.length === cases.length, output);
+  for (const [index, [command, eligible]] of cases.entries()) {
+    const denied = String(results[index]).includes('Permission denied: shell');
+    assert.equal(denied, !eligible, `${command}: ${String(results[index])}`);
   }
 });

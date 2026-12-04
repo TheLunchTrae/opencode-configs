@@ -1,6 +1,6 @@
 ---
 description: "Push the current branch to the remote"
-subtask: false
+subagent: false
 ---
 
 Use the push skill.

@@ -15,27 +15,28 @@
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
   },
   "engines": {
-    "opencode": "^1.19.5"
+    "opencode": "^2.4.4"
   },
   "dependencies": {
-    "@opencode-ai/plugin": "^1.19.5",
-    "jsonc-parser": "3.3.1",
-    "semver": "7.8.5"
+    "@opencode/plugin": "^2.4.4",
+    "jsonc-parser": "3.3.1"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.4",
     "@eslint-community/eslint-plugin-eslint-comments": "4.7.2",
     "@eslint/js": "10.0.1",
-    "@opencode-ai/sdk": "^1.19.5",
-    "@opentui/core": "0.4.5",
-    "@opentui/keymap": "0.4.5",
-    "@opentui/solid": "0.4.5",
+    "@opencode/client": "^2.4.4",
+    "@opencode/theme": "^2.4.4",
+    "@opentui/core": "0.9.12",
+    "@opentui/keymap": "0.9.12",
+    "@opentui/solid": "0.9.12",
     "@types/node": "24.10.1",
     "eslint": "10.10.0",
     "eslint-config-prettier": "10.1.8",
     "eslint-plugin-regexp": "3.3.0",
     "globals": "17.12.0",
     "prettier": "3.9.6",
+    "semver": "7.8.5",
     "solid-js": "1.9.12",
     "typescript": "5.9.3",
     "typescript-eslint": "8.69.0"

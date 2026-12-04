@@ -1,134 +1,135 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Agent, Config, Session } from '@opencode-ai/sdk/v2';
-import type { TuiPluginApi } from '@opencode-ai/plugin/tui';
+import type { AgentInfo, ConfigEntry } from '@opencode/client';
 import { type Entry, clean, configFacts, contextRecords, lastAssistant } from '../extensions/session-tools/model.ts';
-import configPlugin from '../extensions/session-tools/config.ts';
-import contextPlugin from '../extensions/session-tools/context.ts';
-const session = (id = 'session-a', parentID?: string): Session => ({
-  id,
-  parentID,
-  slug: id,
-  projectID: 'project-a',
-  directory: '/project',
-  title: 'Add structured output',
-  version: '1.18.34',
-  time: { created: 1, updated: 2 },
-});
-const entry = (time: number, parts: unknown[] = [], info: Record<string, unknown> = {}): Entry =>
+import configPlugin from '../plugins/effective-config/tui.ts';
+import contextPlugin from '../plugins/context-inspector/tui.ts';
+import { fakeTui, setupTui } from './tui-context.ts';
+
+const tokens = { input: 10, output: 2, reasoning: 0, cache: { read: 5, write: 0 } };
+
+const assistant = (created: number, content: unknown[] = [], fields: Record<string, unknown> = {}): Entry =>
   ({
-    info: {
-      id: `message-${time}`,
-      sessionID: 'session-a',
-      role: 'assistant',
-      agent: 'lead',
-      parentID: 'user-1',
-      mode: 'build',
-      path: { cwd: '/project', root: '/project' },
-      cost: 0,
-      providerID: 'fixture',
-      modelID: 'alpha',
-      time: { created: time, completed: time + 1 },
-      tokens: { input: 10, output: 2, reasoning: 0, cache: { read: 5, write: 0 } },
-      ...info,
-    },
-    parts,
+    id: `message-${created}`,
+    type: 'assistant',
+    agent: 'lead',
+    model: { providerID: 'fixture', id: 'alpha' },
+    time: { created, completed: created + 1 },
+    tokens,
+    content,
+    ...fields,
   }) as Entry;
 
+const tool = (name: string, status: string, input: Record<string, unknown>) => ({
+  type: 'tool',
+  id: `call-${name}-${status}`,
+  name,
+  state: { status, input, content: [{ type: 'text', text: 'output' }] },
+  time: { created: 1 },
+});
+
 test('context records require actual attachments and completed tool evidence', () => {
-  const records = contextRecords([
-    entry(1, [
-      { type: 'file', filename: 'input.ts', url: 'file:///input.ts' },
-      {
-        type: 'tool',
-        tool: 'read',
-        state: { status: 'completed', input: { filePath: 'read.ts' }, time: { compacted: 2 } },
-      },
-      { type: 'tool', tool: 'read', state: { status: 'error', input: { filePath: 'failed.ts' } } },
-      { type: 'tool', tool: 'skill', state: { status: 'completed', input: { name: 'checkpoint' }, time: {} } },
-      { type: 'tool', tool: 'skill', state: { status: 'pending', input: { name: 'not-loaded' } } },
-      { type: 'compaction', auto: true },
+  const entries = [
+    {
+      id: 'message-0',
+      type: 'user',
+      time: { created: 0 },
+      text: 'Review this',
+      files: [{ name: 'input.ts', mime: 'text/plain', data: '', source: {} }],
+      skills: [{ id: 'skill-a', name: 'checkpoint' }],
+    } as unknown as Entry,
+    assistant(1, [
+      tool('read', 'completed', { path: 'read.ts' }),
+      tool('read', 'error', { path: 'failed.ts' }),
+      tool('skill', 'completed', { name: 'refine' }),
+      tool('skill', 'running', { name: 'not-loaded' }),
     ]),
-    entry(
-      3,
-      [
-        { type: 'text', text: 'Summary' },
-        { type: 'text', text: 'More summary' },
-      ],
-      { summary: true },
-    ),
-  ]);
+    { id: 'message-2', type: 'skill', time: { created: 2 }, skill: 'skill-b', name: 'commit', text: '' } as Entry,
+    {
+      id: 'message-3',
+      type: 'compaction',
+      time: { created: 3 },
+      status: 'completed',
+      reason: 'auto',
+      summary: 'Summary',
+    } as Entry,
+  ];
+  const records = contextRecords(entries, new Set(['message-1', 'message-3']));
   assert.deepEqual(
     records.filter((item) => item.kind === 'file').map((item) => item.label),
     ['input.ts', 'read.ts'],
   );
   assert.deepEqual(
     records.filter((item) => item.kind === 'skill').map((item) => item.label),
-    ['checkpoint'],
+    ['checkpoint', 'refine', 'commit'],
   );
-  assert.equal(records.filter((item) => item.kind === 'compaction' && item.messageID === 'message-3').length, 1);
-  assert.match(records.find((item) => item.label === 'Automatic compaction requested')!.evidence, /Request recorded/);
+  const compaction = records.find((item) => item.kind === 'compaction');
+  assert.equal(compaction?.label, 'Automatic compaction completed');
+  assert.match(compaction.evidence, /; in current context$/);
+  assert.match(records.find((item) => item.label === 'input.ts')!.evidence, /; not in current context$/);
+  assert.match(records.find((item) => item.label === 'read.ts')!.evidence, /; in current context$/);
 });
 
-test('config inspection separates global, merged, agent, and observed settings without exposing secrets', () => {
+test('config inspection separates documents, agent, and observed settings without exposing secrets', () => {
   const agent = {
-    name: 'reviewer',
-    model: { providerID: 'fixture', modelID: 'pinned' },
-    variant: 'high',
-    temperature: 0,
-    topP: 0.9,
-    options: {
-      reasoningEffort: 'high',
-      store: false,
-      futureParameter: { budget: 0, labels: ['one', 'two'], optional: null, apiKey: 'DO_NOT_DISPLAY' },
-      empty: '',
-      apiKey: 'DO_NOT_DISPLAY',
-      sessionToken: 'DO_NOT_DISPLAY',
-      headers: { 'X-Auth-Token': 'DO_NOT_DISPLAY', 'X-Amz-Security-Token': 'DO_NOT_DISPLAY' },
-      budgetTokens: 16000,
+    id: 'reviewer',
+    name: 'Reviewer',
+    model: { providerID: 'fixture', id: 'pinned', variant: 'high' },
+    steps: 12,
+    mode: 'subagent',
+    hidden: false,
+    permissions: [],
+    request: {
+      settings: { timeout: 30_000, apiKey: 'DO_NOT_DISPLAY' },
+      headers: { 'X-Auth-Token': 'DO_NOT_DISPLAY', 'X-Trace': 'DO_NOT_DISPLAY' },
+      body: {
+        reasoningEffort: 'high',
+        store: false,
+        futureParameter: { budget: 0, labels: ['one', 'two'], optional: null, apiKey: 'DO_NOT_DISPLAY' },
+        sessionToken: 'DO_NOT_DISPLAY',
+      },
     },
-  } as unknown as Agent;
-  const config = {
-    model: 'fixture/project',
-    provider: { private: { options: { apiKey: 'DO_NOT_DISPLAY' } } },
-    plugin: [['unrelated-plugin', { configFile: 'unread-private-settings.json', apiKey: 'DO_NOT_DISPLAY' }]],
-  } as Config;
-  const facts = configFacts(agent, config, { model: 'fixture/global' }, [
-    entry(1, [], { agent: 'reviewer', modelID: 'older' }),
-    entry(3, [], { agent: 'other', modelID: 'unrelated' }),
-    entry(2, [], { agent: 'reviewer', modelID: 'observed' }),
+  } as unknown as AgentInfo;
+  const config = [
+    { type: 'document', path: '/home/user/.config/opencode/opencode.jsonc', info: { model: 'fixture/global' } },
+    {
+      type: 'document',
+      path: '/project/opencode.json',
+      info: { model: { providerID: 'fixture', model: 'project' }, agents: { reviewer: { steps: 12 } } },
+    },
+    { type: 'directory', path: '/project/.opencode' },
+  ] as ConfigEntry[];
+  const facts = configFacts(agent, config, [
+    assistant(1, [], { agent: 'reviewer', model: { providerID: 'fixture', id: 'older' } }),
+    assistant(3, [], { agent: 'other', model: { providerID: 'fixture', id: 'unrelated' } }),
+    assistant(2, [], { agent: 'reviewer', model: { providerID: 'fixture', id: 'observed', variant: 'low' } }),
   ]);
   const value = (label: string) => facts.find((item) => item.label === label)?.value;
-  assert.equal(value('Agent default (server-resolved)'), 'fixture/pinned');
+  assert.equal(value('Agent model (server-resolved)'), 'fixture/pinned');
   assert.equal(value('Provider'), 'fixture');
   assert.equal(value('Model'), 'pinned');
-  assert.equal(value('Configured temperature'), '0');
-  assert.equal(value('Configured top_p'), '0.9');
-  assert.equal(value('options.reasoningEffort'), '"high"');
-  assert.equal(value('options.store'), 'false');
-  assert.equal(value('options.empty'), '""');
-  assert.deepEqual(JSON.parse(value('options.futureParameter')!), {
+  assert.equal(value('Configured variant'), 'high');
+  assert.equal(value('Step limit'), '12');
+  assert.equal(value('request.settings.timeout'), '30000');
+  assert.equal(value('request.settings.apiKey'), '"[redacted]"');
+  assert.equal(value('request.headers.X-Auth-Token'), '"[redacted]"');
+  assert.equal(value('request.headers.X-Trace'), '"[redacted]"');
+  assert.equal(value('request.body.reasoningEffort'), '"high"');
+  assert.equal(value('request.body.store'), 'false');
+  assert.deepEqual(JSON.parse(value('request.body.futureParameter')!), {
     budget: 0,
     labels: ['one', 'two'],
     optional: null,
     apiKey: '[redacted]',
   });
-  assert.equal(value('options.apiKey'), '"[redacted]"');
-  assert.equal(value('options.sessionToken'), '"[redacted]"');
-  assert.deepEqual(JSON.parse(value('options.headers')!), {
-    'X-Auth-Token': '[redacted]',
-    'X-Amz-Security-Token': '[redacted]',
-  });
-  assert.equal(value('options.budgetTokens'), '16000');
-  assert.equal(value('Workspace default (merged)'), 'fixture/project');
-  assert.equal(value('Global file default'), 'fixture/global');
-  assert.equal(value('Last recorded model for this agent'), 'fixture/observed');
-  assert.equal(value('Configured group default'), undefined);
-  assert.equal(value('Agent group'), undefined);
+  assert.equal(value('request.body.sessionToken'), '"[redacted]"');
+  assert.equal(value('Config document 1'), '/home/user/.config/opencode/opencode.jsonc\nmodel: fixture/global');
+  assert.equal(value('Config document 2'), '/project/opencode.json\nmodel: fixture/project');
+  assert.equal(value('Config document 3'), undefined);
+  assert.equal(value('Agent defined in'), '/project/opencode.json');
+  assert.equal(value('Last recorded model for this agent'), 'fixture/observed#low');
   assert.ok(!JSON.stringify(facts).includes('DO_NOT_DISPLAY'));
-
-  assert.match(facts.find((item) => item.label === 'Origin file')!.value, /not exposed/);
-  assert.equal(lastAssistant([entry(2), entry(1)])?.id, 'message-2');
+  assert.equal(lastAssistant([assistant(2), assistant(1)])?.id, 'message-2');
 });
 
 test('metadata sanitizer strips terminal controls and enforces the length limit', () => {
@@ -136,60 +137,50 @@ test('metadata sanitizer strips terminal controls and enforces the length limit'
   assert.equal(clean('hello\nworld', 7), 'hello\nw');
 });
 
-test('config and context register commands and open mocked menus with completed-request usage', async () => {
-  const commands = new Map<string, () => Promise<void>>();
-  const bookmarkKey = 'session-tools.bookmarks.v1:["project-a","","/project","session-a"]';
-  const savedBookmarks = { version: 1, bookmarks: [{ id: 'saved', note: 'Keep this note' }] };
-  const values = new Map<string, unknown>([[bookmarkKey, structuredClone(savedBookmarks)]]);
-  let shown: { title: string; options: { title: string; value: string; description?: string }[] } | undefined;
-  const api = {
-    kv: {
-      ready: true,
-      get: (key: string) => values.get(key),
-      set: () => assert.fail('Inspection panels must not write stored data'),
+test('config and context register commands and open menus with completed-request usage', async (t) => {
+  const client = {
+    agent: { list: async () => ({ data: [{ id: 'lead', name: 'Lead', mode: 'primary', permissions: [] }] }) },
+    config: {
+      get: async () => [{ type: 'document', path: '/project/opencode.json', info: { model: 'fixture/default' } }],
     },
-    lifecycle: { signal: new AbortController().signal },
-    route: { current: { name: 'session', params: { sessionID: 'session-a' } } },
-    keymap: {
-      registerLayer: ({ commands: items }: { commands: { name: string; run: () => Promise<void> }[] }) => {
-        items.forEach((item) => commands.set(item.name, item.run));
-        return () => {};
-      },
+    mcp: { list: async () => ({ data: [] }) },
+    session: {
+      get: async () => ({ id: 'session-a' }),
+      context: async () => [assistant(1)],
     },
-    ui: {
-      dialog: { replace: (render: () => unknown) => render() },
-      DialogSelect: (props: typeof shown) => {
-        shown = props;
-      },
-      toast: () => assert.fail('Unexpected error toast'),
+    message: {
+      list: async () => ({
+        data: [assistant(1), assistant(2, [], { time: { created: 2 }, tokens: { ...tokens, input: 0 } })],
+        cursor: {},
+      }),
     },
-    client: {
-      app: { agents: async () => ({ data: [{ name: 'lead', mode: 'primary', options: {}, permission: [] }] }) },
-      config: { get: async () => ({ data: { model: 'fixture/default' } }) },
-      global: { config: { get: async () => ({ data: { model: 'fixture/global' } }) } },
-      session: {
-        get: async () => ({ data: session() }),
-        messages: async () => ({
-          data: [
-            entry(1),
-            entry(2, [], {
-              time: { created: 2 },
-              tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-            }),
-          ],
-        }),
-      },
-    },
-  } as unknown as TuiPluginApi;
-  await configPlugin.tui(api);
-  await contextPlugin.tui(api);
-  assert.deepEqual([...commands.keys()], ['effective-config.open', 'context-inspector.open']);
-  await commands.get('effective-config.open')!();
-  assert.equal(shown?.title, 'Effective config: agent');
-  assert.equal(shown.options[0]?.title, 'lead');
-  await commands.get('context-inspector.open')!();
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- The command can replace the captured dialog.
-  assert.equal(shown?.title, 'Context inspector');
-  assert.match(shown.options[0]?.description ?? '', /10 input/);
-  assert.deepEqual(values.get(bookmarkKey), savedBookmarks);
+  };
+  const tui = fakeTui({ client, route: { type: 'session', sessionID: 'session-a' } });
+  const cleanups = [await setupTui(configPlugin, tui), await setupTui(contextPlugin, tui)];
+  t.after(() => Promise.all(cleanups.map((cleanup) => cleanup())));
+  assert.deepEqual([...tui.commands.keys()], ['effective-config.open', 'context-inspector.open']);
+  assert.deepEqual(
+    [...tui.commands.values()].map((command) => command.slash?.name),
+    ['inspect-config', 'inspect-context'],
+  );
+
+  void tui.run('effective-config.open');
+  const config = await tui.waitFor((dialog) => dialog.options.title === 'Effective config: agent');
+  assert.equal(config.options.options?.[0]?.title, 'Lead');
+
+  void tui.run('context-inspector.open');
+  const inspector = await tui.waitFor((dialog) => dialog.options.title === 'Context inspector');
+  assert.match(JSON.stringify(inspector.options.options?.[0]), /10 input/);
+  assert.deepEqual(tui.toasts, []);
+});
+
+test('the context inspector reports a missing session route without opening a menu', async (t) => {
+  const tui = fakeTui();
+  t.after(await setupTui(contextPlugin, tui));
+  await tui.run('context-inspector.open');
+  for (let attempt = 0; attempt < 50 && tui.toasts.length === 0; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(tui.toasts[0]?.message, 'Open a session before using this panel.');
+  assert.equal(tui.open, undefined);
 });

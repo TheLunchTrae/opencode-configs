@@ -1,6 +1,6 @@
 ---
 description: Initialize or refresh repository documentation rules and scoped technical vocabulary.
-subtask: false
+subagent: false
 ---
 
 Initialize the work repository's documentation settings:

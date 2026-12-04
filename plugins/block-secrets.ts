@@ -1,7 +1,5 @@
-import type { Plugin, PluginInput } from '@opencode-ai/plugin';
+import { Plugin } from '@opencode/plugin';
 import { isBlockedPath } from '../extensions/security/secret-paths.ts';
-
-type Client = PluginInput['client'];
 
 const PATH_TOOL_ARG_KEYS = ['filePath', 'file_path', 'path'] as const;
 
@@ -46,67 +44,67 @@ const firstBlockedPathInCommand = (command: string): { path: string; pattern: st
   return undefined;
 };
 
-// Toast is best-effort additive UX — the thrown error is what actually stops
-// the tool call. A toast failure must not mask the underlying block reason.
-const notifyBlocked = (client: Client, path: string, pattern: string): void => {
-  void client.tui
-    .showToast({
-      body: {
-        title: 'block-secrets',
-        message: `Blocked ${path} (pattern ${pattern})`,
-        variant: 'error',
-      },
-    })
-    .catch(() => {
-      // toast surface unavailable (headless run, server down) — swallow
-    });
-};
-
-const reject = (client: Client, path: string, pattern: string, reason: string): never => {
-  notifyBlocked(client, path, pattern);
+// The thrown error stops the tool call and gives the model the reason. V2 server plugins have no toast surface.
+const reject = (reason: string): never => {
   throw new Error(`blocked by block-secrets plugin: ${reason}. Sensitive-file access is denied by policy.`);
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
-// eslint-disable-next-line @typescript-eslint/require-await -- OpenCode's plugin factory requires a Promise result.
-export const BlockSecretsPlugin: Plugin = async ({ client }) => ({
-  // eslint-disable-next-line @typescript-eslint/require-await -- The hook contract returns a Promise so blocked calls reject asynchronously.
-  'tool.execute.before': async (input, output) => {
-    const toolName = input.tool.toLowerCase();
-    const rawArgs: unknown = output.args;
-    const args = isRecord(rawArgs) ? rawArgs : {};
+const checkToolCall = (tool: string, input: unknown): void => {
+  const toolName = tool.toLowerCase();
+  const args = isRecord(input) ? input : {};
 
-    if (toolName === 'bash') {
-      const command = typeof args.command === 'string' ? args.command : '';
-      const hit = firstBlockedPathInCommand(command);
-      if (hit !== undefined) {
-        reject(client, hit.path, hit.pattern, `bash command references ${hit.path} (pattern ${hit.pattern})`);
-      }
-      return;
+  if (toolName === 'shell') {
+    const command = typeof args.command === 'string' ? args.command : '';
+    const hit = firstBlockedPathInCommand(command);
+    if (hit !== undefined) {
+      reject(`shell command references ${hit.path} (pattern ${hit.pattern})`);
     }
+    return;
+  }
 
-    if (toolName === 'glob' && typeof args.pattern === 'string') {
-      const hit = isBlockedPath(args.pattern);
-      if (hit !== undefined) {
-        reject(client, args.pattern, hit, `glob attempted to access ${args.pattern} (pattern ${hit})`);
-      }
+  if (toolName === 'glob' && typeof args.pattern === 'string') {
+    const hit = isBlockedPath(args.pattern);
+    if (hit !== undefined) {
+      reject(`glob attempted to access ${args.pattern} (pattern ${hit})`);
     }
+  }
 
-    for (const key of PATH_TOOL_ARG_KEYS) {
-      const value = args[key];
-      if (typeof value !== 'string') {
-        continue;
-      }
-      const hit = isBlockedPath(value);
-      if (hit !== undefined) {
-        reject(
-          client,
-          value,
-          hit,
-          `${toolName.length === 0 ? 'tool' : toolName} attempted to access ${value} (pattern ${hit})`,
-        );
-      }
+  for (const key of PATH_TOOL_ARG_KEYS) {
+    const value = args[key];
+    if (typeof value !== 'string') {
+      continue;
     }
+    const hit = isBlockedPath(value);
+    if (hit !== undefined) {
+      reject(`${toolName.length === 0 ? 'tool' : toolName} attempted to access ${value} (pattern ${hit})`);
+    }
+  }
+};
+
+// Full Code Mode scripts read and write files with `Bun.file` and `Bun.write`. These calls do not run tool hooks, but
+// OpenCode checks them with the `read` and `edit` permissions. The plugin denies secret paths at that check as well.
+const GUARDED_PERMISSIONS = new Set(['read', 'edit']);
+
+export default Plugin.define({
+  id: 'block-secrets',
+  async setup(context) {
+    await context.tool.hook('execute.before', (event) => {
+      checkToolCall(event.tool, event.input);
+    });
+    await context.permission.hook('evaluate', (event) => {
+      if (!GUARDED_PERMISSIONS.has(event.action)) {
+        return;
+      }
+      for (const resource of event.resources) {
+        const hit = isBlockedPath(resource);
+        if (hit !== undefined) {
+          event.effect = 'deny';
+          event.message = `blocked by block-secrets plugin: ${event.action} attempted to access ${resource} (pattern ${hit}). Sensitive-file access is denied by policy.`;
+          return;
+        }
+      }
+    });
   },
 });

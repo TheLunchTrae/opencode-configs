@@ -1,18 +1,11 @@
-import type { Agent, AssistantMessage, Config, Message, Part } from '@opencode-ai/sdk/v2';
+import type { AgentInfo, ConfigEntry, SessionMessageAssistant, SessionMessageInfo } from '@opencode/client';
 
-export interface Entry {
-  info: Message;
-  parts: Part[];
-}
+export type Entry = SessionMessageInfo;
 export class PanelError extends Error {}
 export const historyLimit = 200;
 
 export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export function hasResponseData<T extends object | null | undefined>(value: T): value is NonNullable<T> {
-  return Boolean(value);
 }
 
 export function clean(value: unknown, limit = 400): string {
@@ -36,25 +29,18 @@ function cleanOr(value: unknown, fallback: string): string {
   return text.length > 0 ? text : fallback;
 }
 
-function nonzero(value: number | undefined): boolean {
-  const number = value ?? 0;
-  return number !== 0 && !Number.isNaN(number);
-}
-
 export function ordered(entries: readonly Entry[]): Entry[] {
   return [...entries].sort((a, b) => {
-    const difference = a.info.time.created - b.info.time.created;
-    return difference !== 0 && !Number.isNaN(difference) ? difference : a.info.id.localeCompare(b.info.id);
+    const difference = a.time.created - b.time.created;
+    return difference !== 0 && !Number.isNaN(difference) ? difference : a.id.localeCompare(b.id);
   });
 }
 
-export function lastAssistant(entries: readonly Entry[], agent?: string): AssistantMessage | undefined {
-  return ordered(entries)
-    .map((entry) => entry.info)
-    .findLast(
-      (info): info is AssistantMessage =>
-        info.role === 'assistant' && (agent === undefined || agent === '' || info.agent === agent),
-    );
+export function lastAssistant(entries: readonly Entry[], agent?: string): SessionMessageAssistant | undefined {
+  return ordered(entries).findLast(
+    (entry): entry is SessionMessageAssistant =>
+      entry.type === 'assistant' && (agent === undefined || agent === '' || entry.agent === agent),
+  );
 }
 
 export interface ContextRecord {
@@ -63,60 +49,55 @@ export interface ContextRecord {
   evidence: string;
   messageID: string;
 }
-export function contextRecords(entries: readonly Entry[]): ContextRecord[] {
+
+/**
+ * Lists file, skill, and compaction evidence from session messages.
+ * `current` holds the IDs of the messages that the server reports as the current session context.
+ */
+export function contextRecords(entries: readonly Entry[], current: ReadonlySet<string>): ContextRecord[] {
   const result: ContextRecord[] = [];
   for (const entry of ordered(entries)) {
-    for (const part of entry.parts) {
-      const source = { messageID: entry.info.id };
-      if (part.type === 'file') {
-        result.push({
-          ...source,
-          kind: 'file',
-          label: cleanOr(part.filename, 'Unnamed attachment'),
-          evidence: 'Attachment recorded in history',
-        });
-      }
-      if (part.type === 'compaction') {
-        result.push({
-          ...source,
-          kind: 'compaction',
-          label: part.auto ? 'Automatic compaction requested' : 'Manual compaction requested',
-          evidence: 'Request recorded; history presence does not prove current prompt inclusion',
-        });
-      }
-      if (entry.info.role === 'assistant' && entry.info.summary === true && part.type === 'text') {
-        if (!result.some((item) => item.kind === 'compaction' && item.messageID === entry.info.id)) {
-          result.push({
-            ...source,
-            kind: 'compaction',
-            label: 'Summary recorded',
-            evidence: nonzero(entry.info.time.completed)
-              ? 'Summary response completed'
-              : 'Summary response in progress',
-          });
+    const scope = current.has(entry.id) ? 'in current context' : 'not in current context';
+    const add = (kind: ContextRecord['kind'], label: string, evidence: string) =>
+      result.push({ kind, label, evidence: `${evidence}; ${scope}`, messageID: entry.id });
+    switch (entry.type) {
+      case 'user':
+        for (const file of entry.files ?? []) {
+          add('file', cleanOr(file.name, 'Unnamed attachment'), 'Attachment recorded');
         }
+        for (const skill of entry.skills ?? []) {
+          add('skill', cleanOr(skill.name, 'Skill name unavailable'), 'Skill attached to the prompt');
+        }
+        break;
+      case 'skill':
+        add('skill', cleanOr(entry.name, 'Skill name unavailable'), 'Skill loaded');
+        break;
+      case 'compaction': {
+        const reason = entry.reason === 'auto' ? 'Automatic' : 'Manual';
+        add('compaction', `${reason} compaction ${entry.status}`, 'Compaction recorded');
+        break;
       }
-      if (part.type !== 'tool' || part.state.status !== 'completed') {
-        continue;
-      }
-      if (part.tool === 'read') {
-        result.push({
-          ...source,
-          kind: 'file',
-          label: cleanOr(part.state.input.filePath ?? part.state.input.path, 'Read target unavailable'),
-          evidence: nonzero(part.state.time.compacted)
-            ? 'Read completed; tool output later compacted'
-            : 'Read tool completed',
-        });
-      }
-      if (part.tool === 'skill') {
-        result.push({
-          ...source,
-          kind: 'skill',
-          label: cleanOr(part.state.input.name, 'Skill name unavailable'),
-          evidence: 'Skill tool completed',
-        });
-      }
+      case 'assistant':
+        for (const part of entry.content) {
+          if (part.type !== 'tool' || part.state.status !== 'completed') {
+            continue;
+          }
+          if (part.name === 'read') {
+            add('file', cleanOr(part.state.input.path, 'Read target unavailable'), 'Read tool completed');
+          }
+          if (part.name === 'skill') {
+            add('skill', cleanOr(part.state.input.name, 'Skill name unavailable'), 'Skill tool completed');
+          }
+        }
+        break;
+      case 'agent-switched':
+      case 'model-switched':
+      case 'location-switched':
+      case 'synthetic':
+      case 'system':
+      case 'shell':
+      case 'idle':
+        break;
     }
   }
   return result;
@@ -139,48 +120,64 @@ function parameterText(name: string, value: unknown): string {
   );
 }
 
-export function configFacts(
-  agent: Omit<Agent, 'model'> & { model?: Agent['model'] | null },
-  config: Config,
-  global: Config | null | undefined,
-  entries: readonly Entry[],
-): Fact[] {
-  const last = lastAssistant(entries, agent.name);
-  const model = hasResponseData(agent.model) ? `${agent.model.providerID}/${agent.model.modelID}` : undefined;
-  const facts: Fact[] = [
-    { label: 'Agent default (server-resolved)', value: model ?? 'No agent model; OpenCode selects a fallback' },
-    { label: 'Provider', value: agent.model?.providerID ?? 'OpenCode fallback' },
-    { label: 'Model', value: agent.model?.modelID ?? 'OpenCode fallback' },
-    { label: 'Configured variant', value: cleanOr(agent.variant, 'Model default') },
-    ...(agent.temperature === undefined
-      ? []
-      : [{ label: 'Configured temperature', value: parameterText('temperature', agent.temperature) }]),
-    ...(agent.topP === undefined ? [] : [{ label: 'Configured top_p', value: parameterText('top_p', agent.topP) }]),
-    ...Object.entries(agent.options).map(([key, value]) => ({
-      label: `options.${clean(key)}`,
+function modelText(model: unknown): string | undefined {
+  if (typeof model === 'string') {
+    return model;
+  }
+  if (!record(model) || typeof model.providerID !== 'string' || typeof model.model !== 'string') {
+    return undefined;
+  }
+  return `${model.providerID}/${model.model}${typeof model.variant === 'string' ? `#${model.variant}` : ''}`;
+}
+
+/** Lists the resolved agent settings, the configuration documents, and the last recorded model. */
+export function configFacts(agent: AgentInfo, config: readonly ConfigEntry[], entries: readonly Entry[]): Fact[] {
+  const last = lastAssistant(entries, agent.id);
+  const model = agent.model === undefined ? undefined : `${agent.model.providerID}/${agent.model.id}`;
+  const documents = config.filter((entry) => entry.type === 'document');
+  const definedIn = documents
+    .filter((entry) => entry.info.agents?.[agent.id] !== undefined)
+    .map((entry) => entry.path ?? 'Inline configuration');
+  const settingFacts = (prefix: string, values: Record<string, unknown>) =>
+    Object.entries(values).map(([key, value]) => ({
+      label: `${prefix}.${clean(key)}`,
       value: parameterText(key, value),
+    }));
+  const facts: Fact[] = [
+    { label: 'Agent model (server-resolved)', value: model ?? 'No agent model; OpenCode selects a fallback' },
+    { label: 'Provider', value: agent.model?.providerID ?? 'OpenCode fallback' },
+    { label: 'Model', value: agent.model?.id ?? 'OpenCode fallback' },
+    { label: 'Configured variant', value: cleanOr(agent.model?.variant, 'Model default') },
+    ...(agent.steps === undefined ? [] : [{ label: 'Step limit', value: String(agent.steps) }]),
+    ...settingFacts('request.settings', agent.request.settings),
+    // Header names do not show reliably which values are credentials, so every header value stays hidden.
+    ...Object.keys(agent.request.headers).map((key) => ({
+      label: `request.headers.${clean(key)}`,
+      value: '"[redacted]"',
     })),
-    { label: 'Workspace default (merged)', value: cleanOr(config.model, 'OpenCode fallback') },
+    ...settingFacts('request.body', agent.request.body),
+    ...documents.map((entry, index) => ({
+      label: `Config document ${index + 1}`,
+      value: `${entry.path ?? 'Inline configuration'}\nmodel: ${modelText(entry.info.model) ?? 'not set'}`,
+    })),
     {
-      label: 'Global file default',
-      value: hasResponseData(global) ? cleanOr(global.model, 'Not configured') : 'Unavailable',
+      label: 'Agent defined in',
+      value: definedIn.length > 0 ? definedIn.join('\n') : 'No configuration document; built-in or plugin agent',
     },
     {
       label: 'Last recorded model for this agent',
-      value: last !== undefined ? `${last.providerID}/${last.modelID}` : 'No recorded turn in loaded history',
-    },
-    {
-      label: 'Last recorded variant',
-      value: last !== undefined ? cleanOr(last.variant, 'Not recorded') : 'No recorded turn',
+      value:
+        last === undefined
+          ? 'No recorded turn in loaded history'
+          : `${last.model.providerID}/${last.model.id}${last.model.variant === undefined ? '' : `#${last.model.variant}`}`,
     },
     {
       label: 'Model source',
       value:
-        model !== undefined
-          ? 'Resolved agent configuration, including plugin changes'
-          : 'No agent pin. Session selection, workspace default, or provider fallback can apply.',
+        model === undefined
+          ? 'No agent pin. Session selection, workspace default, or provider fallback can apply.'
+          : 'Resolved agent configuration, including plugin changes',
     },
-    { label: 'Origin file', value: 'V1 returns merged settings; exact file provenance is not exposed' },
   ];
   return facts.map((fact) => ({ label: fact.label, value: clean(fact.value, 30_000) }));
 }

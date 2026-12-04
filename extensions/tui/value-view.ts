@@ -1,84 +1,67 @@
-import type { TuiPluginApi } from '@opencode-ai/plugin/tui';
+import type { Plugin } from '@opencode/plugin/tui';
 import type * as OpenTui from '@opentui/core';
 
-type DialogElement = ReturnType<TuiPluginApi['ui']['DialogAlert']>;
-type ValueViewer = (title: string, message: string) => DialogElement;
+type Context = Plugin.Context;
+type DialogElement = ReturnType<Parameters<Context['ui']['dialog']['show']>[0]>;
+type ValueViewer = (title: string, message: string) => Promise<void>;
 
-function createValueViewer(api: TuiPluginApi, runtime: typeof OpenTui): ValueViewer {
-  const { BoxRenderable, TextRenderable, ScrollBoxRenderable, RenderableEvents } = runtime;
-  return (title, message) => {
-    if (api.lifecycle.signal.aborted) {
-      throw new Error('The host is closed');
-    }
-    const { renderer } = api;
-    const theme = api.theme.current;
-    const height = () => Math.max(1, renderer.height - Math.floor(renderer.height / 4) - 9);
-    const view = new BoxRenderable(renderer, {
-      flexDirection: 'column',
-      paddingX: 2,
-      paddingBottom: 1,
-      gap: 1,
+/** Shows a long value in a scrollable dialog. The promise settles when the dialog closes. */
+function createValueViewer(context: Context, runtime: typeof OpenTui): ValueViewer {
+  const { BoxRenderable, TextRenderable, ScrollBoxRenderable } = runtime;
+  return (title, message) =>
+    new Promise<void>((resolve) => {
+      const { renderer, theme } = context;
+      const height = () => Math.max(1, renderer.height - Math.floor(renderer.height / 4) - 9);
+      let scroll: OpenTui.ScrollBoxRenderable | undefined;
+      const fit = () => {
+        if (scroll !== undefined && !scroll.isDestroyed) {
+          scroll.height = height();
+        }
+      };
+      const render = () => {
+        const view = new BoxRenderable(renderer, { flexDirection: 'column', paddingX: 2, paddingBottom: 1, gap: 1 });
+        view.add(new TextRenderable(renderer, { content: title, fg: theme.text.base, selectable: false }));
+        const box = new ScrollBoxRenderable(renderer, { height: height(), flexShrink: 0 });
+        box.add(new TextRenderable(renderer, { content: message, fg: theme.text.base, wrapMode: 'word' }));
+        view.add(box);
+        view.add(
+          new TextRenderable(renderer, {
+            content: '↑/↓ scroll · pgup/pgdn page · home/end · esc back',
+            fg: theme.text.muted,
+            selectable: false,
+          }),
+        );
+        scroll = box;
+        // The target limits these bindings to the focused scroll box. The global mode keeps them active in every input
+        // mode that the host uses while a dialog is open.
+        context.keymap.layer(() => ({
+          mode: 'global',
+          target: () => scroll,
+          commands: [
+            { bind: 'pageup', run: () => scroll?.scrollBy(-1 / 2, 'viewport') },
+            { bind: 'pagedown', run: () => scroll?.scrollBy(1 / 2, 'viewport') },
+            { bind: 'home', run: () => scroll?.scrollBy(-1, 'content') },
+            { bind: 'end', run: () => scroll?.scrollBy(1, 'content') },
+          ],
+        }));
+        setTimeout(() => {
+          if (scroll !== undefined && !scroll.isDestroyed) {
+            scroll.focus();
+          }
+        }, 1);
+        // OpenTUI's reconciler accepts Renderable instances as JSX children.
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- The JSX type does not name Renderable instances.
+        return view as unknown as DialogElement;
+      };
+      renderer.on('resize', fit);
+      context.ui.dialog.show(render, () => {
+        renderer.off('resize', fit);
+        resolve();
+      });
+      context.ui.dialog.set({ size: 'large' });
     });
-    view.add(
-      new TextRenderable(renderer, {
-        content: title,
-        fg: theme.text,
-        selectable: false,
-      }),
-    );
-    const text = new TextRenderable(renderer, {
-      content: message,
-      fg: theme.text,
-      wrapMode: 'word',
-    });
-    const scroll = new ScrollBoxRenderable(renderer, {
-      height: height(),
-      flexShrink: 0,
-    });
-    scroll.add(text);
-    view.add(scroll);
-    view.add(
-      new TextRenderable(renderer, {
-        content: '↑/↓ scroll · pgup/pgdn page · home/end · esc back',
-        fg: theme.textMuted,
-        selectable: false,
-      }),
-    );
-    const fit = () => {
-      if (!scroll.isDestroyed) {
-        scroll.height = height();
-      }
-    };
-    renderer.on('resize', fit);
-    const unbind = api.keymap.registerLayer({
-      target: scroll,
-      targetMode: 'focus',
-      bindings: [
-        { key: 'pageup', cmd: () => scroll.scrollBy(-1 / 2, 'viewport') },
-        { key: 'pagedown', cmd: () => scroll.scrollBy(1 / 2, 'viewport') },
-        { key: 'home', cmd: () => scroll.scrollBy(-1, 'content') },
-        { key: 'end', cmd: () => scroll.scrollBy(1, 'content') },
-      ],
-    });
-    const focus = setTimeout(() => {
-      if (!scroll.isDestroyed && !api.lifecycle.signal.aborted) {
-        scroll.focus();
-      }
-    }, 1);
-    const dispose = () => view.destroyRecursively();
-    api.lifecycle.signal.addEventListener('abort', dispose, { once: true });
-    view.on(RenderableEvents.DESTROYED, () => {
-      clearTimeout(focus);
-      renderer.off('resize', fit);
-      unbind();
-      api.lifecycle.signal.removeEventListener('abort', dispose);
-    });
-    // OpenTUI's reconciler accepts Renderable instances as JSX children.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- The shared JSX type does not name Renderable instances.
-    return view as unknown as DialogElement;
-  };
 }
 
-export async function valueViewer(api: TuiPluginApi) {
-  return createValueViewer(api, await import('@opentui/core'));
+export async function valueViewer(context: Context) {
+  return createValueViewer(context, await import('@opentui/core'));
 }

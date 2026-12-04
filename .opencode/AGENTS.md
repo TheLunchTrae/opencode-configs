@@ -3,23 +3,27 @@
 ## Scope
 
 This repository supplies reusable global OpenCode configuration. Root `AGENTS.md` ships to every session.
-Keep repository-only maintenance rules here; `.opencode/opencode.jsonc` loads this file through `instructions` in V1.
-Read this file explicitly in V2, whose instruction loading differs. Do not move maintenance rules into global config.
+Keep repository-only maintenance rules here. `.opencode/opencode.jsonc` lists this file in `instructions`.
+If this file is not in the loaded instructions, read it explicitly. Do not move maintenance rules into global config.
 Keep `README.md` to a brief personal-configuration description, except for required license notices.
 Do not add a usage guide or store task reports, private conversations, or research dumps here.
 Read affected source before editing. Follow root authorization, tool-selection, security, and verification rules.
 
 ## Configuration and prompts
 
-- Native agent files own prompts, modes, colors, `modelRef`, and agent permissions.
-  `opencode.jsonc` owns global defaults, built-in agent settings, plugin registrations, and native boundaries.
-  `models.jsonc` owns model refs, profiles, and refs for built-in agents.
+- Native agent files own prompts, modes, colors, models, and agent permissions.
+  `opencode.jsonc` owns global defaults, built-in agent settings and models, npm plugin registrations, and native
+  boundaries.
+  Write agent models as `provider/model#variant`; the variant sets the reasoning effort.
 - Preserve provider/model choices unless explicitly requested. Inspect installed dependencies and current native
   behavior before changing runtime assumptions. Do not infer loading or permissions from JSON parsing alone.
-- Preserve system edit approval, title/compaction `options.reasoningEffort`, global edit/Task denials,
-  ordered shell rules, and secret Read guards. Agent permissions append to global rules; the last matching rule wins.
-- Keep object-valued permissions in object form across global defaults, JSON agent overrides, and agent frontmatter.
-  Use `edit: { "*": allow }` in YAML to override `"edit": { "*": "deny" }`; do not use `edit: allow`.
+- Preserve system edit approval, global edit and subagent denials, ordered shell rules, the `external_directory`
+  approval rule, and secret read guards. OpenCode appends agent rules to global rules. The last matching rule wins.
+- Write permissions as ordered `permissions` arrays of `action`, `resource`, and `effect` objects. Use this form in
+  `opencode.jsonc` and in agent frontmatter. Use the V2 action names `shell`, `subagent`, and `edit`.
+  Do not use the V1 names `bash`, `task`, `write`, or `patch`. Convert all of a file's frontmatter at once.
+- V2 does not send agent `request.body` values, such as V1 `options.reasoningEffort`, to the model.
+  Set reasoning effort with a model variant.
 - Global shell policy relies on OpenCode's default `allow`. It blocks a few whole commands and asks before
   `git commit`, `git push`, `git stash`, `git checkout`, and `sudo`. Do not add flag variants or pattern lists; root
   `AGENTS.md` Shell Safety lists the commands agents must not run. Agents run project scripts through the shell, so
@@ -29,39 +33,43 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   remote services.
   File reads and searches use the native `read`, `grep`, and `glob` tools.
 - Builder is the primary integrator. Planner/reviewers are read-only leaves. Built-in general is an editing worker;
-  explore retains native restrictions. Keep delegation exact and deny by default. No routes from reviewers to writers.
-  Verify transitive reachability and the depth ceiling without granting tools to make a check pass.
+  explore keeps its native tool limits and only adds Code Mode. Keep delegation exact and deny by default.
+  No routes from reviewers to writers. Verify transitive reachability and the depth ceiling without granting tools
+  to make a check pass.
 - Skills are native `skills/<name>/SKILL.md` files with discoverable descriptions. Load stack guidance only for
   relevant work. Do not recreate language personas, automatic stage fan-out, or universal response envelopes.
-- Use Prompt Composer for shared implementation/review fragments. Includes belong explicitly in agent/command bodies.
-  Conditional references remain under the hidden `agent-references` reference in `references/agent/`.
-  Verify moved-file consumers and includes during migrations; hidden visibility grants no permission.
-- Skill includes expand only through the native `skill` tool, not raw reads or skill-derived slash commands.
-  Keep required references and fragments with standalone skills. Skills cannot override role or authorization limits.
+- Conditional references remain under the hidden `agent-references` reference in `references/agent/`.
+  Verify moved-file consumers during migrations; hidden visibility grants no permission.
+- Agents and skills hold their own copies of shared guidance. When you change a copied section, change every copy.
+  The copies differ only in heading levels and in the sentences that state their scope.
+  - Implementation standards: `agents/builder.md` and `skills/verification-tests/SKILL.md`.
+  - Reviewer standards, review target, and review criteria: `agents/code-reviewer.md`,
+    `agents/security-reviewer.md`, and `skills/test-audit/SKILL.md`.
+- Keep required references and guidance with standalone skills. Skills cannot override role or authorization limits.
 - OpenCode loads global instructions for task sessions; children do not inherit parent role prompts.
   Built-ins without authored prompts must retain native fallback prompts.
-- Keep utility commands in the selected role. `/test-audit` explicitly invokes a fresh reviewer subtask.
+- Keep utility commands in the selected role. `/test-audit` explicitly invokes a fresh reviewer subagent.
+  V2 runs it in the background and reports the result to the parent session.
   Preserve `$ARGUMENTS`, the native `/resume` selector, and `/resume-work` handoff behavior.
-- Register pinned Model Profiles and Prompt Composer packages once each in both server/TUI lists, in that order.
-  Register pinned Tool Inspector once, in the TUI list only; it has no server entrypoint.
-  OpenCode installs npm plugins from these lists; do not add them to `package.json`.
-  `models.jsonc` uses the published Model Profiles schema at `@latest` for IDE validation.
-  Model Profiles' only plugin option is `configFile`; Prompt Composer uses `prompts/`.
-  Keep runtime metadata out of provider request options. Model Profiles removes `modelRef` before OpenCode builds
-  agents; do not add other plugin-only agent keys. Do not add compatibility layers for removed roles.
-- `/model-config` saves defaults only or a named profile per worktree, in OpenCode state outside `models.jsonc`.
-  `OPENCODE_MODEL_PROFILE` overrides the saved choice; with neither, `defaultProfile` applies. A profile that
-  `models.jsonc` does not define falls through to the next source. A profile overrides only the refs it names;
-  `system` and `title` stay on defaults.
-  A ref whose model no connected provider offers falls back to the model OpenCode would use without the ref.
-  Model Profiles rereads `models.jsonc` when OpenCode loads a project. Restart the server after editing prompts or
-  native files. Existing sessions may retain model selections.
-- `/tools` is read-only. It omits MCP tools, and its agent access lists omit hidden agents such as `compaction`
-  and `title`.
-- `/view-prompts` is read-only, shows full loaded agents/commands, and does not expose full model context or skills.
-  Inspect loaded text and diagnostics after restart; host hook errors can leave unresolved includes.
+- Register pinned Tool Inspector once, in `opencode.jsonc` `plugins` only. It has a server part, and the CLI loads
+  its TUI part from the server's plugin list. `cli.json` loads only TUI parts, so Tool Inspector does not work there.
+  OpenCode installs npm plugins from that list; do not add them to `package.json`.
+  Tool Inspector 1.0 supports OpenCode 2.4.x only. Update its pin before `package.json` `engines.opencode` includes 2.5.
+  Keep runtime metadata out of provider request options. Do not add plugin-only agent keys or compatibility layers
+  for removed roles.
+- Restart the server after editing prompts or native files. Existing sessions may retain model selections.
+- `/tools` is read-only. It lists the built-in, plugin, and MCP tools registered for the project.
 - Keep GitHub/Playwright MCP typed and disabled without credential interpolation. Do not inspect secrets for verification.
-  V2 ignores V1 plugins and top-level `subagent_depth`; a V2 port is separate work.
+  Set the delegation depth ceiling with `experimental.subagent_depth`. V2 ignores a top-level `subagent_depth`.
+- Keep Code Mode on for every agent that uses tools. `experimental.full_codemode` moves the built-in tools into the
+  Code Mode catalog, so the model no longer receives them as direct tools. Without the flag, scripts reach only plugin
+  tools, MCP tools, and the tools in the `opencode` namespace, such as session rename. The flag is experimental, so
+  check it after each OpenCode update. The catalog lists only the tools that the agent's rules allow, and permission
+  rules apply to each call that a script makes. The native `explore` rules deny `execute`, so its agent config allows
+  it. `summary` and `title` deny all tools. The other agents, including `compaction`, keep the native `execute` allow.
+  Root `AGENTS.md` permits Code Mode scripts that call dedicated tools. Keep that exception when you edit its rules.
+- `cli.json` holds the terminal client settings, such as the theme. V2 ignores `tui.json` after `cli.json` exists.
+  `themes/pink.json` uses the V1 theme format, which V2 still renders.
 
 ## Plugin tooling
 
@@ -69,16 +77,18 @@ Keep local plugin entrypoints in `plugins/` unless a documented loader or runtim
 Keep shared helper modules outside auto-discovered plugin directories so their exports are not treated as plugins.
 Document placement exceptions in source or these maintenance notes. Verify native discovery before moving or
 registering entrypoints, and do not register an auto-discovered entrypoint again.
+Server plugins are `plugins/<name>.ts` files. TUI-only plugins are `plugins/<name>/tui.ts` folders. OpenCode discovers
+both in the global configuration directory, so `opencode.jsonc` and `cli.json` do not list them.
 
 Run `npm ci` before editing plugins/extensions. Use workspace TypeScript and preserve compiler/OpenTUI JSX settings.
 The DOM library supports Solid declarations; runtime ESLint globals remain limited to Node.js.
-Keep npm, pinned dependencies, loader-required exports, and Promise-returning hooks. Explain narrow lint suppressions.
+Keep npm, pinned dependencies, and `Plugin.define` default exports. Explain narrow lint suppressions.
 
 | Command | Purpose |
 | --- | --- |
 | `npm run check` | Type check, strict lint, formatting check, and unit tests. |
 | `npm run format` | Format plugin/extension code, tests, and tooling configuration. |
-| `npm run test:native` | Install and verify newest supported V1 runtime, then exercise native integration. |
+| `npm run test:native` | Install and verify newest supported V2 runtime, then exercise native integration. |
 | `npm run test:native:minimum` | Same checks on oldest published supported runtime. |
 | `npm run test:render` | Render the shared value view with Bun. |
 
@@ -87,14 +97,14 @@ Native installation supports x64 Linux/Windows. Source TUI activation needs Linu
 Set `npm_config_cache` to a writable task-local directory when necessary.
 
 Test only what lives in this repository: `plugins/`, `extensions/`, their native loading, and `opencode.jsonc` policy.
-Never test npm-installed or other third-party plugins here, including Model Profiles, Tool Inspector,
-and Prompt Composer. Do not add unit or native tests that load, configure, or assert their behavior,
-and do not install them as dependencies to make such tests possible. Their behavior belongs in their owning
-repositories. Native fixtures load only local plugins and extensions.
+Never test npm-installed or other third-party plugins here, including Tool Inspector. Do not add unit or native
+tests that load, configure, or assert their behavior, and do not install them as dependencies to make such tests
+possible. Their behavior belongs in their owning repositories. Native fixtures load only local plugins and extensions.
 Do not add unit or native snapshot assertions for personal config shapes, fixed agent names/counts, model inventories,
 or exact permission maps. Use ad hoc reference and permission inspection during migrations.
 Report native loading separately from model-assisted execution.
-Do not send paid provider requests or use real credentials in test fixtures.
+Do not send paid provider requests or use real credentials in test fixtures. Native tests that need tool calls use the
+local mock provider in `tests/native-session.ts`.
 
 The native runner selects from the published supported range and uses fresh temporary state. Registry/installation
 failures stop the run; do not silently fall back to a cached binary. Report unavailable checks and preexisting failures.
@@ -103,13 +113,21 @@ failures stop the run; do not silently fall back to a cached binary. Report unav
 
 Read `plugins/block-secrets.ts`, `extensions/security/secret-paths.ts`, and their tests before modifying them.
 Preserve path keys `filePath`, `file_path`, and `path`; `pattern` is a path only for glob. Match case-insensitively
-and normalize backslashes. A complete `secrets` segment overrides template basenames. Reject calls even when the error
-toast fails. Keep denial diagnostics accurate.
-Bash token checks are heuristic; expansion, aliases, symlinks, and parent-directory searches limit protection.
-Bash words split at whitespace and control operators, and the text after the first few and the last `:` or `=` is
+and normalize backslashes. A complete `secrets` segment overrides template basenames. V2 server plugins cannot show
+toasts. A thrown error blocks the call, and the model receives its message. Keep denial diagnostics accurate.
+Full Code Mode scripts can read and write files with `Bun.file` and `Bun.write`. These calls skip tool hooks, but
+OpenCode checks them with the `read` and `edit` permissions. The plugin's permission `evaluate` hook denies secret paths
+at that check. comment-guard has no such hook, so `Bun.write` skips it. Scripts can also use `fetch`.
+Shell token checks are heuristic; expansion, aliases, symlinks, and parent-directory searches limit protection.
+Shell words split at whitespace and control operators, and the text after the first few and the last `:` or `=` is
 also checked, so Git `rev:path` reads such as `git show HEAD:.env` are denied. Keep that bound; checking every suffix
 of a long word takes quadratic time. Blob ids, globs, brace expansion, and archives still bypass the check.
-`plugins/scrub-secrets.ts` blanks variables only for session shell calls; keep terminal panels unscrubbed.
+`plugins/scrub-secrets.ts` removes secret variables from agent shell commands through the shell `create.before` hook.
+No test shows that V2 runs this hook for terminal panels. It redacts completed tool results and failed tool errors,
+including the message of the original error cause. A class instance that holds a secret becomes a plain copy of its
+fields. With full Code Mode, scripts call built-in tools such as `read` and `shell`. block-secrets and the shell
+variable removal apply to those calls. Plugin and MCP tools are also reachable from Code Mode; only result redaction
+covers them. It redacts the `execute` result.
 It also drops hunk lines and binary patch data of denied paths from diff output. Keep hunk header counts and the
 non-hunk-line check as the hunk end, so a cut or combined hunk cannot hide the next `diff ` header. A denied hunk
 fails closed: lines after it drop until a new file, commit, or hunk header. Not redacted: `--graph`, indented,
@@ -118,42 +136,29 @@ patches after a hunk whose counts are too large.
 Use synthetic credential-shaped values in its tests.
 Do not describe the plugin as a sandbox.
 
-`plugins/comment-guard.ts` blocks edit, write, and apply_patch calls whose added comment lines reference the
+`plugins/comment-guard.ts` blocks edit, write, and patch calls whose added comment lines reference the
 conversation, prompt, requests, or earlier iterations. It checks added line, block, trailing, and Python docstring
 comments in code files, not strings, code, or prose files. Keep its phrase list narrow to avoid false positives.
 `OPENCODE_COMMENT_GUARD=all` blocks every new non-directive comment, `off` disables the guard, and any other value
 blocks only leaks. Comment detection is heuristic, not a parser.
 
-`plugins/plugin-cache-refresh.ts` works around V1 caching each npm plugin spec in
-`<XDG cache>/opencode/packages/<name>@<spec>` with no expiry, so a dist-tag such as `@latest` or a range such as
-`^1.2.0` keeps its first install.
-Once per process, in the background, it checks each cached tag or range install against the registry.
-A range resolves as npm-pick-manifest does: `latest` when it satisfies the range and is published, not deprecated,
-and compatible with the running Node version; otherwise the best-ranked satisfying version.
-Bare specs are cached as `@latest` and are covered. Exact versions, Git, and alias specs are left alone.
-On Windows, ranges with `<`, `>`, `|`, or `*` are stored under replaced names and are not checked.
-`semver` is a runtime dependency for range matching; `extensions/plugin-cache/semver.d.ts` declares its types.
-About 3 seconds after startup, it removes outdated entries and shows a toast asking for a restart. The delay keeps
-removal out of the TUI's own plugin loading. A reload reinstalls the files but keeps the loaded modules, so only a
-restart loads the new versions.
-Removal while running is safe only for plugins that import all their code at load and read no files from their
-package folder later. Check a plugin for this before using a tag or range spec for it.
-Removal skips an entry whose installed version changed since the check, and renames an entry before deleting it.
-Registry settings come only from `~/.npmrc`, the file these machines use: `registry`, `@scope:registry`, and
-per-registry `_authToken` or `_auth`. Credentials go only to their matching registry, without following redirects.
-Registry failures keep the cache. Custom CA settings such as `cafile` are not read.
-Shared logic lives in `extensions/plugin-cache/` because the loader treats every export of a `plugins/` file as a
-plugin.
+`plugins/temp-files.ts` keeps each session's files in a private temporary folder. It deletes the folder when the
+plugin unloads.
 
-Session tools live in `extensions/session-tools/` with shared UI helpers outside auto-discovered plugin directories.
-Their TUI-only entrypoints are registered in `tui.jsonc` and stay outside server plugin auto-discovery.
+The `/inspect-config` and `/inspect-context` panels are TUI plugins in `plugins/effective-config/` and
+`plugins/context-inspector/`. Their shared code is in `extensions/session-tools/` and `extensions/tui/`.
 Keep config/context views read-only and preserve evidence limits. Leave existing bookmark data untouched.
+The context inspector marks a record when the server lists its message in the current session context.
+The config panel shows request header names only, because a header name does not show if its value is a credential.
 Do not add workflow-stage tracking to these panels.
 
-`/branches` is a TUI-only extension in `extensions/branches/`. It requires the embedded local V1 server and a
-worktree-root launch. Attached servers and workspace routing are blocked. Git operations require explicit confirmation.
+`/branches` is a TUI plugin in `plugins/branches/` with helpers in `extensions/branches/`. It requires a local
+OpenCode server and a worktree-root launch. The server must report this host name and only loopback URLs, and its
+project location must be the directory where the terminal started. Remote servers and workspaces are blocked.
+Git operations require explicit confirmation.
 Never add automatic stash, discard, force deletion, reset, rebase, push, or remote deletion to this panel.
-Activity checks cover the current directory instance, not other instances or processes. They are warnings, not locks.
+Activity checks cover running sessions, permission requests, and forms that the server reports, not other servers or
+processes. They are warnings, not locks.
 Keep confirmation cancellation, stale-state checks, worktree checks, and ignored-file protection on every mutation path.
 Pull fetches first, then merges the upstream with fast-forward-only and ignored-file protection.
 An interrupted command can leave Git changes or conflicts. Refresh and inspect before retrying. Never auto-abort.

@@ -1,156 +1,104 @@
-import type { TuiDialogSelectProps, TuiPluginApi } from '@opencode-ai/plugin/tui';
+import type { Plugin } from '@opencode/plugin/tui';
 
-type Render = () => ReturnType<TuiPluginApi['ui']['DialogAlert']>;
-const backValue = '\u0000back';
+type Context = Plugin.Context;
+type DialogSelectOptions = Parameters<Context['ui']['dialog']['select']>[0];
+type DialogSelectOption = DialogSelectOptions['options'][number];
+type SelectOption = Omit<DialogSelectOption, 'value'> & { readonly value: string };
 
-/** Retain parent views while using V1's replacement-only dialog API. */
-export function dialogNavigation(api: TuiPluginApi) {
-  let frames: Render[] = [];
-  let revision = 0;
-  let replacing = false;
-
-  const reset = () => {
-    frames = [];
-    revision++;
-  };
-  api.lifecycle.signal.addEventListener('abort', reset, { once: true });
-
-  const display = (render: Render) => {
-    if (api.lifecycle.signal.aborted) {
-      return;
-    }
-    const client = api.client;
-    const route = api.route.current;
-    const sessionID = route.name === 'session' ? route.params?.sessionID : undefined;
-    const active = ++revision;
-    replacing = true;
-    try {
-      api.ui.dialog.replace(render, () => {
-        if (replacing || active !== revision) {
-          return;
-        }
-        frames.pop();
-        const parent = frames.at(-1);
-        const closed = ++revision;
-        // Native Escape/OK/Cancel clears the dialog after this callback returns.
-        queueMicrotask(() => {
-          if (closed !== revision) {
-            return;
-          }
-          const current = api.route.current;
-          if (
-            api.lifecycle.signal.aborted ||
-            client !== api.client ||
-            api.ui.dialog.open ||
-            current.name !== route.name ||
-            (current.name === 'session' && current.params?.sessionID !== sessionID)
-          ) {
-            reset();
-            return;
-          }
-          if (parent !== undefined) {
-            display(parent);
-          }
-        });
-      });
-    } finally {
-      replacing = false;
-    }
-  };
-  const show = (render: Render, root = false) => {
-    if (api.lifecycle.signal.aborted) {
-      return;
-    }
-    if (root) {
-      reset();
-    }
-    frames.push(render);
-    display(render);
-  };
-  const close = () => {
-    reset();
-    api.ui.dialog.clear();
-  };
-  const back = () => {
-    if (frames.length < 2) {
-      close();
-      return;
-    }
-    frames.pop();
-    const parent = frames.at(-1);
-    if (parent !== undefined) {
-      display(parent);
-    }
-  };
-  const select = (props: TuiDialogSelectProps<string>) => {
-    let selected = props.current;
-    return () =>
-      api.ui.DialogSelect({
-        ...props,
-        get current() {
-          return selected;
-        },
-        get options() {
-          return frames.length > 1
-            ? [
-                ...props.options,
-                {
-                  title: '← Back',
-                  value: backValue,
-                  description: 'Return to the previous view',
-                  category: 'Navigation',
-                  footer: 'esc',
-                },
-              ]
-            : props.options;
-        },
-        onMove: (option) => {
-          if (option.value !== backValue) {
-            selected = option.value;
-          }
-          props.onMove?.(option);
-        },
-        onSelect: (option) => {
-          if (option.value === backValue) {
-            back();
-            return;
-          }
-          selected = option.value;
-          return props.onSelect?.(option);
-        },
-      });
-  };
-  const menu = (props: TuiDialogSelectProps<string>, root = false) => show(select(props), root);
-  const alert = (props: Parameters<TuiPluginApi['ui']['DialogAlert']>[0]) => show(() => api.ui.DialogAlert(props));
-  const confirm = (props: Parameters<TuiPluginApi['ui']['DialogConfirm']>[0]) =>
-    show(() => api.ui.DialogConfirm(props));
-  const prompt = (props: Parameters<TuiPluginApi['ui']['DialogPrompt']>[0]) => {
-    let value = props.value;
-    show(() =>
-      api.ui.DialogPrompt({
-        ...props,
-        value,
-        onConfirm: (text) => {
-          value = text;
-          return props.onConfirm?.(text);
-        },
-      }),
-    );
-  };
-  return {
-    show,
-    menu,
-    alert,
-    prompt,
-    confirm,
-    back,
-    close,
-    reset,
-    get revision() {
-      return revision;
-    },
-    get canGoBack() {
-      return frames.length > 1;
-    },
-  };
+export interface SelectOptions {
+  readonly title: string;
+  readonly placeholder?: string;
+  readonly current?: string;
+  readonly options: readonly SelectOption[];
 }
+
+export interface MenuItem extends SelectOption {
+  readonly run?: () => void | Promise<void>;
+}
+
+/**
+ * Nested promise-based dialogs. Escape in a child view returns to the parent view.
+ * A new root view, or the end of the plugin, closes every older view.
+ * When `onError` is set, a failed menu action is reported through it and the menu opens again. Otherwise the error
+ * closes every view up to the caller.
+ */
+export function dialogNavigation(context: Context, onError?: (error: unknown) => void) {
+  let generation = 0;
+  let disposed = false;
+  // Dialogs of this navigation that have not settled. The host settles an open dialog when it shows another one, so a
+  // value above zero means that a dialog of this navigation is on screen.
+  let pending = 0;
+
+  const current = () => {
+    const token = generation;
+    return () => !disposed && token === generation;
+  };
+  const reset = () => {
+    generation++;
+  };
+  const tracked = async <T>(show: () => Promise<T>): Promise<T> => {
+    pending++;
+    try {
+      return await show();
+    } finally {
+      pending--;
+    }
+  };
+  /** Closes every view. When the plugin ends, a dialog of this navigation must not stay on screen. */
+  const dispose = () => {
+    disposed = true;
+    reset();
+    if (pending > 0) {
+      context.ui.dialog.clear();
+    }
+  };
+  const select = (options: SelectOptions) => tracked(() => context.ui.dialog.select<string>(options));
+
+  /**
+   * Shows a menu until Escape. Pass `active` from `current()` when the caller awaited other work before the menu, so
+   * that a newer root view started during that work closes this menu.
+   */
+  const menu = async (
+    title: string,
+    items: readonly MenuItem[] | (() => readonly MenuItem[]),
+    placeholder = 'Search…',
+    active = current(),
+  ): Promise<void> => {
+    let selected: string | undefined;
+    while (active()) {
+      const list = typeof items === 'function' ? items() : items;
+      const value = await select({
+        title,
+        placeholder,
+        current: selected,
+        options: list.map(({ run: _run, ...option }) => option),
+      });
+      if (value === undefined || !active()) {
+        return;
+      }
+      selected = value;
+      try {
+        await list.find((item) => item.value === value)?.run?.();
+      } catch (error) {
+        if (onError === undefined) {
+          throw error;
+        }
+        // Report the error even when a newer view replaced this one. The action can fail after it started that view.
+        onError(error);
+      }
+    }
+  };
+  const alert = async (title: string, message: string) => {
+    if (current()()) {
+      await tracked(() => context.ui.dialog.alert({ title, message }));
+    }
+  };
+  const confirm = async (title: string, message: string, label?: { confirm?: string; cancel?: string }) =>
+    current()() ? (await tracked(() => context.ui.dialog.confirm({ title, message, label }))) === true : false;
+  const prompt = async (title: string, value?: string) =>
+    current()() ? await tracked(() => context.ui.dialog.prompt({ title, value })) : undefined;
+
+  return { menu, select, alert, confirm, prompt, current, reset, dispose, tracked };
+}
+
+export type DialogNavigation = ReturnType<typeof dialogNavigation>;

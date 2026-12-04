@@ -9,7 +9,7 @@ test('direct native tests require runner selection and reject a matching unsuppo
     /Native OpenCode must satisfy/,
   );
   assert.throws(
-    () => nativeBinary({ OPENCODE_BIN: process.execPath, OPENCODE_NATIVE_VERSION: '1.19.0' }),
+    () => nativeBinary({ OPENCODE_BIN: process.execPath, OPENCODE_NATIVE_VERSION: '2.4.4' }),
     /Native executable changed/,
   );
 });

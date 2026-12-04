@@ -1,22 +1,15 @@
-import type { PluginInput } from '@opencode-ai/plugin';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 
-import { CommentGuardPlugin } from '../plugins/comment-guard.ts';
+import plugin from '../plugins/comment-guard.ts';
+import { setupPlugin } from './plugin-context.ts';
 
-const createHook = async (directory = '/project') => {
-  const hooks = await CommentGuardPlugin({ directory } as unknown as PluginInput);
-  const hook = hooks['tool.execute.before'];
-  assert.ok(hook !== undefined);
-  return hook;
-};
-
-const run = async (tool: string, args: Record<string, unknown>, directory?: string) => {
-  const hook = await createHook(directory);
-  await hook({ tool, sessionID: 'test-session', callID: 'test-call' }, { args });
+const run = async (tool: string, input: Record<string, unknown>, directory?: string) => {
+  const { run: runHook } = await setupPlugin(plugin, directory);
+  await runHook('tool.execute.before', { tool, input, codemode: false });
 };
 
 const assertBlocked = async (tool: string, args: Record<string, unknown>, expected: string) => {
@@ -28,8 +21,8 @@ const assertBlocked = async (tool: string, args: Record<string, unknown>, expect
   });
 };
 
-const edit = (newString: string, filePath = '/project/src/app.ts', oldString = '') => ({
-  filePath,
+const edit = (newString: string, path = '/project/src/app.ts', oldString = '') => ({
+  path,
   oldString,
   newString,
 });
@@ -168,7 +161,7 @@ describe('comment-guard plugin', () => {
       await run('edit', edit(line));
     }
     await run('edit', edit('# As requested, see subprocess docs', '/project/notes.txt'));
-    await run('write', { filePath: '/project/NOTES.md', content: '# As requested\n\nPer our discussion, ship it.' });
+    await run('write', { path: '/project/NOTES.md', content: '# As requested\n\nPer our discussion, ship it.' });
     await run('edit', edit('#header { color: red; } /* brand color */', '/project/site.css'));
     await run('bash', { command: 'echo "// as requested" > file.ts' });
     await run('edit', edit(`const minified = "${'a'.repeat(5000)}"; // as requested`));
@@ -184,21 +177,21 @@ describe('comment-guard plugin', () => {
     context.after(() => rm(directory, { recursive: true, force: true }));
     await writeFile(join(directory, 'app.ts'), '// As requested, retry twice.\nretry();\n');
 
-    await run('write', { filePath: 'app.ts', content: '// As requested, retry twice.\nretry(3);\n' }, directory);
+    await run('write', { path: 'app.ts', content: '// As requested, retry twice.\nretry(3);\n' }, directory);
     await assert.rejects(
-      run('write', { filePath: 'app.ts', content: '// You asked for three retries.\nretry(3);\n' }, directory),
+      run('write', { path: 'app.ts', content: '// You asked for three retries.\nretry(3);\n' }, directory),
       /You asked for three retries/,
     );
   });
 
-  it('reads added lines from apply_patch file sections and hunks', async () => {
+  it('reads added lines from patch file sections and hunks', async () => {
     await assertBlocked(
-      'apply_patch',
+      'patch',
       patch('*** Add File: src/new.ts', '+// Per our conversation, export a default.', '+export default 1;'),
       'src/new.ts: "Per our conversation, export a default."',
     );
     await assertBlocked(
-      'apply_patch',
+      'patch',
       patch(
         '*** Update File: src/app.ts',
         '*** Move to: src/main.ts',
@@ -220,7 +213,7 @@ describe('comment-guard plugin', () => {
       '*** Add File: README.md',
       '+As requested, more docs.',
     ).patchText.replace(/\n/g, '\r\n');
-    await run('apply_patch', { patchText: crlfPatch });
+    await run('patch', { patchText: crlfPatch });
   });
 
   it('blocks every new comment except directives in all mode, and nothing in off mode', async () => {
