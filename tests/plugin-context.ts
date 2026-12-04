@@ -32,6 +32,7 @@ export const setupPlugin = async (plugin: Plugin.Plugin, directory = '/project')
   const context = {
     location: { directory, project: { id: 'project', directory, canonical: directory } },
     options: {},
+    permission: domain('permission'),
     session: domain('session'),
     shell: domain('shell'),
     tool: domain('tool'),

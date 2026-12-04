@@ -83,11 +83,28 @@ const checkToolCall = (tool: string, input: unknown): void => {
   }
 };
 
+// Full Code Mode scripts read and write files with `Bun.file` and `Bun.write`. These calls do not run tool hooks, but
+// OpenCode checks them with the `read` and `edit` permissions. The plugin denies secret paths at that check as well.
+const GUARDED_PERMISSIONS = new Set(['read', 'edit']);
+
 export default Plugin.define({
   id: 'block-secrets',
   async setup(context) {
     await context.tool.hook('execute.before', (event) => {
       checkToolCall(event.tool, event.input);
+    });
+    await context.permission.hook('evaluate', (event) => {
+      if (!GUARDED_PERMISSIONS.has(event.action)) {
+        return;
+      }
+      for (const resource of event.resources) {
+        const hit = isBlockedPath(resource);
+        if (hit !== undefined) {
+          event.effect = 'deny';
+          event.message = `blocked by block-secrets plugin: ${event.action} attempted to access ${resource} (pattern ${hit}). Sensitive-file access is denied by policy.`;
+          return;
+        }
+      }
     });
   },
 });

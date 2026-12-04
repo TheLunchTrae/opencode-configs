@@ -168,9 +168,21 @@ Tool-name differences do not authorize shell or script substitutes or new execut
 Use these tools even when they are slower or need more calls and manual work: narrow searches, page through reads,
 and make individual edits. Speed, convenience, batching, output truncation, and tool limits are not exceptions.
 
+### Code Mode
+
+When the host offers Code Mode, such as the OpenCode `execute` tool, its scripts call the dedicated tools through
+`tools.<name>`, for example `tools.read`, `tools.grep`, and `tools.edit`. A Code Mode script is not a prohibited
+shortcut. It can batch dedicated tool calls and process their results.
+
+- In a script, use the dedicated tool for each operation in the table above. Do not call `tools.shell` as a substitute.
+- Change files only with `tools.write`, `tools.edit`, or `tools.patch`. Do not use `Bun.write`, because it skips the
+  plugin checks on file changes.
+- The same role, scope, permission, approval, and shell safety rules apply to every call that a script makes.
+
 ### Prohibited shortcuts
 
 - NEVER create or execute ad hoc scripts or inline code for task inspection, extraction, file changes, or verification.
+  The only exception is a Code Mode script as described above.
   Never substitute shell commands for dedicated tools, including for file reads, searches, and edits.
 - Do not use interpreter one-liners, heredocs, shell loops, pipelines, temporary helper files, aliases, or indirect
   execution for these operations.

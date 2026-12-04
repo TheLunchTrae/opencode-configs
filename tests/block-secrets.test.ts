@@ -146,6 +146,26 @@ describe('block-secrets plugin', () => {
     }
   });
 
+  it('denies read and edit permission checks on secret paths', async () => {
+    const { run } = await setupPlugin(plugin);
+    const evaluate = (action: string, resources: string[], effect = 'allow') =>
+      run('permission.evaluate', { sessionID: 'session', action, resources, effect } as {
+        action: string;
+        resources: string[];
+        effect: string;
+        message?: string;
+      });
+
+    for (const action of ['read', 'edit']) {
+      const denied = await evaluate(action, ['/project/README.md', '/project/.env']);
+      assert.equal(denied.effect, 'deny');
+      assert.match(denied.message ?? '', new RegExp(`blocked by block-secrets plugin: ${action} .*\\.env`));
+    }
+    assert.equal((await evaluate('read', ['/project/.env.example'])).effect, 'allow');
+    assert.equal((await evaluate('read', ['/project/README.md'], 'ask')).effect, 'ask');
+    assert.equal((await evaluate('shell', ['cat .env'])).effect, 'allow');
+  });
+
   it('ignores missing and non-string arguments', async () => {
     for (const input of [undefined, {}, { path: 42 }, { pattern: false }]) {
       await assertAllowed('read', input);

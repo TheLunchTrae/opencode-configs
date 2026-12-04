@@ -90,18 +90,26 @@ test('comment-guard blocks an edit that adds a conversation-referencing comment'
   assert.equal(await readFile(join(fixture.project, 'value.ts'), 'utf8'), original);
 });
 
-// The repository config enables full Code Mode, which lists built-in tools such as `read` in the Code Mode catalog.
-// block-secrets must guard the calls that a script makes, and scrub-secrets redacts the script result.
+// The repository config enables full Code Mode. Scripts call built-in tools such as `read`, and read and write files
+// with `Bun.file` and `Bun.write`. block-secrets must guard both paths, and scrub-secrets redacts the script result.
 test('full Code Mode script calls pass through block-secrets, and scrub-secrets redacts the output', async (t) => {
   const code = [
     "const blocked = await tools.read({ path: '.env' }).then(String, (error) => String(error));",
+    // Bun.file throws synchronously when the permission check fails, so each call runs inside an async function.
+    'const attempt = (action) => (async () => String(await action()))().catch((error) => String(error));',
+    "const fileBlocked = await attempt(() => Bun.file('.env').text());",
+    "const writeBlocked = await attempt(() => Bun.write('.env.local', 'x'));",
+    "const fileAllowed = await attempt(() => Bun.file('README.md').text());",
     "const allowed = await tools.read({ path: 'README.md' }).then(JSON.stringify, (error) => String(error));",
     "const shellBlocked = await tools.shell({ command: 'cat .env', description: 'Print the env file' })",
     '  .then(JSON.stringify, (error) => String(error));',
     'const variable = await tools',
     '  .shell({ command: \'printf "%s" "${FIXTURE_API_TOKEN-unset}"\', description: \'Print a fixture variable\' })',
     '  .then(JSON.stringify, (error) => String(error));',
-    `return { blocked, allowed, shellBlocked, variable, token: '${GITHUB_TOKEN}' };`,
+    'return {',
+    '  blocked, fileBlocked, writeBlocked, fileAllowed, allowed, shellBlocked, variable,',
+    `  token: '${GITHUB_TOKEN}',`,
+    '};',
   ].join('\n');
   const provider = await startMockProvider({ name: 'execute', input: { code } });
   t.after(() => provider.close());
@@ -116,7 +124,12 @@ test('full Code Mode script calls pass through block-secrets, and scrub-secrets 
   const result = await fixture.run('Run the script.', { FIXTURE_API_TOKEN: ENV_SECRET });
   assertToolRan(result, provider.toolOffered());
   const [output] = provider.results();
-  assert.match(output, /blocked by block-secrets plugin: read attempted to access \.env/);
+  const results = JSON.parse(output) as Partial<Record<string, string>>;
+  assert.match(results.blocked ?? '', /blocked by block-secrets plugin: read attempted to access \.env/);
+  assert.match(results.fileBlocked ?? '', /blocked by block-secrets plugin: read attempted to access .*\.env\b/);
+  assert.match(results.writeBlocked ?? '', /blocked by block-secrets plugin: edit attempted to access .*\.env\.local/);
+  await assert.rejects(access(join(fixture.project, '.env.local')));
+  assert.equal(results.fileAllowed, 'Readable fixture\n');
   assert.match(output, /Readable fixture/);
   assert.match(output, /blocked by block-secrets plugin: shell command references \.env/);
   assert.match(output, /output\W+unset/);

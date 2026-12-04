@@ -246,8 +246,9 @@ interface RepositoryConfig {
 }
 
 /**
- * The repository's global permissions and agent overrides, adapted to the fixture: Code Mode stays disabled so tools
- * are called directly, and every configured agent model is replaced with the mock model.
+ * The repository's global permissions and agent overrides, adapted to the fixture: every configured agent model is
+ * replaced with the mock model. The policy leaves out `experimental.full_codemode` and denies `execute`, so built-in
+ * tools stay direct tools. An agent rule that allows `execute`, such as the one for explore, comes after this deny.
  */
 export const repositoryPolicy = async () => {
   const config = parse(await readFile(join(repository, 'opencode.jsonc'), 'utf8')) as RepositoryConfig;

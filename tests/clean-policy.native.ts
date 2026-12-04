@@ -55,3 +55,40 @@ test(
     }
   },
 );
+
+test('native shell policy applies to shell calls from full Code Mode scripts', { timeout: 180_000 }, async (t) => {
+  if (process.platform !== 'linux') {
+    t.skip('The inert /bin/false shell fixture requires Linux.');
+    return;
+  }
+  const code = [
+    `const commands = ${JSON.stringify(cases.map(([command]) => command))};`,
+    'const results = [];',
+    'for (const command of commands) {',
+    '  results.push(await tools.shell({ command, description: command }).then(() => "ran", (error) => String(error)));',
+    '}',
+    'return results;',
+  ].join('\n');
+  const provider = await startMockProvider({ name: 'execute', input: { code } });
+  t.after(() => provider.close());
+  const policy = await repositoryPolicy();
+  // The repository config enables full Code Mode. The fixture policy denies `execute`, so that rule is removed here.
+  const fixture = await nativeFixture([], provider.baseURL, {
+    ...policy,
+    experimental: { full_codemode: true },
+    permissions: policy.permissions.filter((rule) => rule.action !== 'execute'),
+    shell: '/bin/false',
+  });
+  t.after(() => fixture.dispose());
+  await cp(join(repository, 'agents'), join(fixture.root, 'config', 'opencode', 'agents'), { recursive: true });
+  const result = await fixture.run('Run the fixture commands.', {}, ['--agent', 'builder']);
+  assert.equal(result.status, 0, `opencode run failed:\n${result.stderr}\n${result.stdout}`);
+  assert.ok(provider.toolOffered(), 'The script did not reach OpenCode');
+  const [output = ''] = provider.results();
+  const results = JSON.parse(output) as unknown;
+  assert.ok(Array.isArray(results) && results.length === cases.length, output);
+  for (const [index, [command, eligible]] of cases.entries()) {
+    const denied = String(results[index]).includes('Permission denied: shell');
+    assert.equal(denied, !eligible, `${command}: ${String(results[index])}`);
+  }
+});

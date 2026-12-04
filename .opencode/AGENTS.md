@@ -33,8 +33,9 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   remote services.
   File reads and searches use the native `read`, `grep`, and `glob` tools.
 - Builder is the primary integrator. Planner/reviewers are read-only leaves. Built-in general is an editing worker;
-  explore retains native restrictions. Keep delegation exact and deny by default. No routes from reviewers to writers.
-  Verify transitive reachability and the depth ceiling without granting tools to make a check pass.
+  explore keeps its native tool limits and only adds Code Mode. Keep delegation exact and deny by default.
+  No routes from reviewers to writers. Verify transitive reachability and the depth ceiling without granting tools
+  to make a check pass.
 - Skills are native `skills/<name>/SKILL.md` files with discoverable descriptions. Load stack guidance only for
   relevant work. Do not recreate language personas, automatic stage fan-out, or universal response envelopes.
 - Conditional references remain under the hidden `agent-references` reference in `references/agent/`.
@@ -60,10 +61,13 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - `/tools` is read-only. It lists the built-in, plugin, and MCP tools registered for the project.
 - Keep GitHub/Playwright MCP typed and disabled without credential interpolation. Do not inspect secrets for verification.
   Set the delegation depth ceiling with `experimental.subagent_depth`. V2 ignores a top-level `subagent_depth`.
-- Keep Code Mode on for every agent that uses tools. `experimental.full_codemode` adds the built-in tools to the Code
-  Mode catalog; without it, scripts reach only plugin, MCP, and OpenCode session tools. It is an experimental flag, so
-  check it after each OpenCode update. The catalog lists only the tools that the agent's rules allow. The native
-  `explore` rules deny `execute`, so its agent config allows it. `summary` and `title` deny all tools.
+- Keep Code Mode on for every agent that uses tools. `experimental.full_codemode` moves the built-in tools into the
+  Code Mode catalog, so the model no longer receives them as direct tools. Without the flag, scripts reach only plugin
+  tools, MCP tools, and the tools in the `opencode` namespace, such as session rename. The flag is experimental, so
+  check it after each OpenCode update. The catalog lists only the tools that the agent's rules allow, and permission
+  rules apply to each call that a script makes. The native `explore` rules deny `execute`, so its agent config allows
+  it. `summary` and `title` deny all tools. The other agents, including `compaction`, keep the native `execute` allow.
+  Root `AGENTS.md` permits Code Mode scripts that call dedicated tools. Keep that exception when you edit its rules.
 - `cli.json` holds the terminal client settings, such as the theme. V2 ignores `tui.json` after `cli.json` exists.
   `themes/pink.json` uses the V1 theme format, which V2 still renders.
 
@@ -111,6 +115,9 @@ Read `plugins/block-secrets.ts`, `extensions/security/secret-paths.ts`, and thei
 Preserve path keys `filePath`, `file_path`, and `path`; `pattern` is a path only for glob. Match case-insensitively
 and normalize backslashes. A complete `secrets` segment overrides template basenames. V2 server plugins cannot show
 toasts. A thrown error blocks the call, and the model receives its message. Keep denial diagnostics accurate.
+Full Code Mode scripts can read and write files with `Bun.file` and `Bun.write`. These calls skip tool hooks, but
+OpenCode checks them with the `read` and `edit` permissions. The plugin's permission `evaluate` hook denies secret paths
+at that check. comment-guard has no such hook, so `Bun.write` skips it. Scripts can also use `fetch`.
 Shell token checks are heuristic; expansion, aliases, symlinks, and parent-directory searches limit protection.
 Shell words split at whitespace and control operators, and the text after the first few and the last `:` or `=` is
 also checked, so Git `rev:path` reads such as `git show HEAD:.env` are denied. Keep that bound; checking every suffix
