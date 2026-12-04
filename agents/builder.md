@@ -2,7 +2,7 @@
 description: Implement and integrate development tasks, with planning and independent review proportional to risk.
 mode: primary
 color: "#F78AEE"
-model: openai/gpt-6-astra#high
+model: anthropic/claude-opus-5-5#high
 permissions:
   - { action: edit, resource: "*", effect: allow }
   - { action: question, resource: "*", effect: allow }

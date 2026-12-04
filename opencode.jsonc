@@ -3,7 +3,7 @@
   "plugins": ["@lunchbox-labs/opencode-tool-inspector@1.0.0"],
   "shell": "C:/Program Files/Git/bin/bash.exe",
   "policies": [{ "action": "provider.use", "resource": "opencode", "effect": "deny" }],
-  "model": "openai/gpt-6-astra",
+  "model": "anthropic/claude-opus-5-5",
   "default_agent": "builder",
   "experimental": {
     "subagent_depth": 2,
@@ -68,24 +68,24 @@
     },
     "general": {
       "color": "#8AF793",
-      "model": "openai/gpt-6.1-sol#medium",
+      "model": "anthropic/claude-sonnet-5-5#medium",
       "permissions": [{ "action": "edit", "resource": "*", "effect": "allow" }]
     },
     "explore": {
       "color": "#8AEEF7",
-      "model": "openai/gpt-6-luna#medium",
+      "model": "anthropic/claude-haiku-5-5#medium",
       "permissions": [{ "action": "execute", "resource": "*", "effect": "allow" }]
     },
     "summary": {
-      "model": "openai/gpt-6.1-terra#medium",
+      "model": "anthropic/claude-sonnet-5-5#medium",
       "permissions": [{ "action": "edit", "resource": "*", "effect": "ask" }]
     },
     "compaction": {
-      "model": "openai/gpt-6.1-terra#medium",
+      "model": "anthropic/claude-sonnet-5-5#medium",
       "permissions": [{ "action": "edit", "resource": "*", "effect": "ask" }]
     },
     "title": {
-      "model": "openai/gpt-6-luna#low",
+      "model": "anthropic/claude-haiku-5-5#low",
       "permissions": [{ "action": "edit", "resource": "*", "effect": "ask" }]
     }
   },

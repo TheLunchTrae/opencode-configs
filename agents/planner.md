@@ -2,7 +2,7 @@
 description: Optional read-only planning for complex, ambiguous, or risky work.
 mode: subagent
 color: "#CA8AF7"
-model: openai/gpt-6-astra#high
+model: anthropic/claude-opus-5-5#high
 permissions:
   - { action: github_*, resource: "*", effect: deny }
   - { action: playwright_*, resource: "*", effect: deny }

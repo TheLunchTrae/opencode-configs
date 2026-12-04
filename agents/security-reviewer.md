@@ -2,7 +2,7 @@
 description: Independent read-only assessment of high-risk auth, secrets, data, migrations, or CI trust boundaries.
 mode: subagent
 color: "#F78AB7"
-model: openai/gpt-6-astra#high
+model: anthropic/claude-opus-5-5#high
 permissions:
   - { action: github_*, resource: "*", effect: deny }
   - { action: playwright_*, resource: "*", effect: deny }
