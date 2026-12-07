@@ -23,7 +23,6 @@ interface Command {
 export interface FakeTuiOptions {
   readonly client?: unknown;
   readonly route?: ReturnType<Context['ui']['router']['current']>;
-  readonly directory?: string;
 }
 
 /**
@@ -47,7 +46,7 @@ export function fakeTui(options: FakeTuiOptions = {}) {
       open = { kind, options: dialogOptions, resolve };
       shown.push(open);
     });
-  const location = { directory: options.directory ?? '/project' };
+  const location = { directory: '/project' };
   const context = {
     options: {},
     location,

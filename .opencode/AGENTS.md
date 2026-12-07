@@ -152,17 +152,6 @@ The context inspector marks a record when the server lists its message in the cu
 The config panel shows request header names only, because a header name does not show if its value is a credential.
 Do not add workflow-stage tracking to these panels.
 
-`/branches` is a TUI plugin in `plugins/branches/` with helpers in `extensions/branches/`. It requires a local
-OpenCode server and a worktree-root launch. The server must report this host name and only loopback URLs, and its
-project location must be the directory where the terminal started. Remote servers and workspaces are blocked.
-Git operations require explicit confirmation.
-Never add automatic stash, discard, force deletion, reset, rebase, push, or remote deletion to this panel.
-Activity checks cover running sessions, permission requests, and forms that the server reports, not other servers or
-processes. They are warnings, not locks.
-Keep confirmation cancellation, stale-state checks, worktree checks, and ignored-file protection on every mutation path.
-Pull fetches first, then merges the upstream with fast-forward-only and ignored-file protection.
-An interrupted command can leave Git changes or conflicts. Refresh and inspect before retrying. Never auto-abort.
-
 ## Documentation and third-party material
 
 Read `@agent-references/asd-ste100.md`; apply repository rules first. Use LF, readable Markdown, and 120-character
