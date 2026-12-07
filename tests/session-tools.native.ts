@@ -11,7 +11,7 @@ import { nativeFixture } from './native-session.ts';
 const panels = ['effective-config', 'context-inspector'];
 const commands = ['effective-config.open', 'context-inspector.open'];
 
-// Waits for the panel commands and records the reachable command IDs.
+// Waits for the panel commands, opens /inspect-config, and records the reachable command IDs.
 const auditPlugin = `import { writeFileSync } from 'node:fs';
 export default {
   id: 'panel-audit',
@@ -24,6 +24,7 @@ export default {
         if (expected.every((id) => ids.includes(id))) break;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
+      context.keymap.dispatch('effective-config.open');
       writeFileSync(process.env.PANEL_MARKER, JSON.stringify({ ids }));
     })();
   },
@@ -66,6 +67,11 @@ test('native TUI loads the session inspection panels from plugin folders', { tim
       commands.filter((id) => ids.includes(id)),
       commands,
     );
+    const title = 'Effective config: agent';
+    for (let attempt = 0; attempt < 100 && !screen.includes(title); attempt++) {
+      await delay(100);
+    }
+    assert.ok(screen.includes(title), `/inspect-config did not open:\n${screen.slice(-4000)}`);
   } finally {
     if (running() && child.pid !== undefined) {
       process.kill(-child.pid, 'SIGTERM');
