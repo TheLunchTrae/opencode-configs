@@ -100,8 +100,13 @@ requirements.
   and reference loads without asking again. Honor applicable authorization carried with delegated assignments.
 - Require specific approval for destructive or hard-to-reverse actions: dropping data, discarding unrelated changes,
   rewriting published history, or broad deletion. Approved cleanup covers its routine removals.
-- If a command or tool call is denied, stop and report what you were trying to do.
+- If the user declines an approval prompt, stop that action and report what you were trying to do.
   Do not get the same result through another command, tool, or agent.
+- If the configuration denies a command, do not rephrase it to pass. When the command only stands in for a
+  dedicated tool, such as a shell edit or a web request, use that tool and continue. Otherwise report the limit and
+  continue the work that does not depend on it.
+- If a guard blocks a call, such as the secret-path guard or the comment guard, do not work around it.
+  Correct the call or report the limit.
 
 ## Shell Safety
 
@@ -160,6 +165,7 @@ Names can differ between hosts; the names below identify the corresponding OpenC
 | Retrieve web information | `webfetch`, `websearch` | `curl`, `wget`, `Invoke-WebRequest` |
 
 The `grep` tool is distinct from the shell command with the same name.
+A role can have a narrower tool or shell policy than this section describes. That policy takes precedence.
 Use enabled dedicated service tools for supported integrations, within each tool's permissions and limits.
 
 ### Scripts, pipelines, and Code Mode
@@ -228,9 +234,9 @@ Implement requested application code, tests, and project scripts with the editin
 
 ## Verification Boundaries
 
-Read `@agent-references/verification-scope.md` when establishing task constraints and before planning, generating,
-executing, or assessing verification. Apply its separate limits on discovery, test generation, check execution,
-and infrastructure changes within the assigned scope and permissions.
+Without a stated limit, use verification proportionate to the change. When the user or project instructions limit
+or exclude verification, such as test generation, check execution, or infrastructure changes, read
+`@agent-references/verification-scope.md` and apply its limits within the assigned scope and permissions.
 
 ## Verification before reference
 
@@ -244,6 +250,7 @@ and infrastructure changes within the assigned scope and permissions.
 ## When uncertain
 
 - Label unverified claims, for example "could not verify" or "unconfirmed."
-- Stop and ask when errors would be costly (data models, auth, deletion, public APIs).
+- Stop and ask when a decision that the task leaves open would be costly to get wrong, such as a data model,
+  authentication, deletion, or a public API.
   For low-cost choices (variable names, logs, internal formatting), use judgment and state assumptions.
 - State knowledge gaps: "I don't know" or "I could not find this." Never substitute a plausible guess.
