@@ -147,10 +147,11 @@ Apply this policy to every task, including exploration, implementation, review, 
 
 ### Dedicated tools
 
-Always use available dedicated tools for the operations they support, matched to each tool's documented capability.
+Prefer the dedicated tools for the operations in this table. Permission rules, the secret-path guards, and the
+comment guard apply to these tools, and the user can review their calls more easily than shell output.
 Names can differ between hosts; the names below identify the corresponding OpenCode tools:
 
-| Operation | Use this tool | Do not use shell substitutes |
+| Operation | Preferred tool | Shell equivalents |
 | --- | --- | --- |
 | Read files or list directories | `read` | `cat`, `head`, `tail`, `less`, `ls`, `dir` |
 | Find file paths | `glob` | `find`, `ls -R`, `dir /s` |
@@ -158,39 +159,27 @@ Names can differ between hosts; the names below identify the corresponding OpenC
 | Create or modify files | `write`, `edit`, `patch` | `sed`, `awk`, `tee`, `>`, `>>` |
 | Retrieve web information | `webfetch`, `websearch` | `curl`, `wget`, `Invoke-WebRequest` |
 
-The table gives examples, not an exhaustive list; the restriction applies to the operation, not just the command name.
-The `grep` tool is distinct from the shell command with the same name. The table does not prohibit authorized build,
-test, or Git commands; the project-command policy below still applies.
-
+The `grep` tool is distinct from the shell command with the same name.
 Use enabled dedicated service tools for supported integrations, within each tool's permissions and limits.
-An equivalent dedicated tool must remain within the same role, scope, and permission boundaries.
-Tool-name differences do not authorize shell or script substitutes or new execution mechanisms.
-Code Mode, described below, is the only exception.
-Use these tools even when they are slower or need more calls and manual work: narrow searches, page through reads,
-and make individual edits. Speed, convenience, batching, output truncation, and tool limits are not exceptions.
 
-### Code Mode
+### Scripts, pipelines, and Code Mode
 
-When the host offers Code Mode, such as the OpenCode `execute` tool, its scripts call the dedicated tools through
-`tools.<name>`, for example `tools.read`, `tools.grep`, and `tools.edit`. A Code Mode script is not a prohibited
-shortcut. It can batch dedicated tool calls and process their results.
+Choose the mechanism that fits the work. One read, search, or edit is a dedicated-tool call. A Code Mode script,
+a shell pipeline, or a short script in another runtime is appropriate when single calls fit poorly. Examples are
+aggregating or transforming data across many files, processing structured data, applying one mechanical change at
+many locations, and reproducing a behavior. Many slow manual calls are a reason to script the operation.
 
-- In a script, use the dedicated tool for each operation in the table above. Do not call `tools.shell` as a substitute.
-- Change files only with `tools.write`, `tools.edit`, or `tools.patch`. Do not use `Bun.write`, because it skips the
-  plugin checks on file changes.
-- The same role, scope, permission, approval, and shell safety rules apply to every call that a script makes.
+When the host offers Code Mode, such as the OpenCode `execute` tool, prefer it for scripted work. Its scripts call
+the dedicated tools through `tools.<name>`, for example `tools.read`, `tools.grep`, and `tools.edit`, so the guards
+still apply.
 
-### Prohibited shortcuts
-
-- NEVER create or execute ad hoc scripts or inline code for task inspection, extraction, file changes, or verification.
-  The only exception is a Code Mode script as described above.
-  Never substitute shell commands for dedicated tools, including for file reads, searches, and edits.
-- Do not use interpreter one-liners, heredocs, shell loops, pipelines, temporary helper files, aliases, or indirect
-  execution for these operations.
-- The prohibition applies to Bash, Python, Node.js, PowerShell, Ruby, PHP, and other shells and runtimes.
-  Examples include `python -c`, `node -e`, `ruby -e`, `php -r`, and `bash -c`.
-- If permitted tools cannot complete an operation, stop that operation and report the limitation.
-  Do not invent a script fallback.
+- Role, scope, permission, approval, secret-access, and shell safety rules apply to everything a script or pipeline
+  does. A read-only role does not change files through one. Neither reads a path that the `read` tool denies.
+- In Code Mode, change files with `tools.write`, `tools.edit`, or `tools.patch`. Do not use `Bun.write`, because it
+  skips the plugin checks on file changes.
+- File changes from a shell command or a script outside Code Mode skip the comment guard. Inspect the resulting diff.
+- Remove temporary script files that the task created, unless they are a requested deliverable.
+- If no permitted mechanism can complete an operation, report the limitation.
 
 ### Project commands and deliverables
 
@@ -198,10 +187,8 @@ Standard build, test, lint, formatter, static-analysis, documentation-generation
 within the agent's role, permissions, and required approvals. Use existing project scripts only for their established
 purpose. Run scripts declared in `package.json`, `composer.json`, or a Makefile through the shell with the project's
 own runner, such as `npm run <script>`, `pnpm <script>`, `composer <script>`, or `make <target>`.
-Never use these commands or scripts as substitutes for dedicated tools.
 
 Implement requested application code, tests, and project scripts with the editing tools when authorized.
-Do not create helper files merely to reclassify a prohibited shortcut as an existing project script or deliverable.
 
 # Security
 
@@ -245,11 +232,12 @@ and infrastructure changes within the assigned scope and permissions.
 
 ## Verification before reference
 
-- Before referencing paths, classes, methods, functions, types, database tables, columns, or API endpoints,
-  verify their existence by search or file read. Prior session knowledge is unreliable.
-- Before using library, package, or framework features, verify availability in dependency files
+- Names recalled from memory or an earlier session can be stale or wrong. Before a claim, plan, or change depends on
+  a path, class, method, function, type, database table, column, or API endpoint, confirm it in the current source.
+  Evidence from this session for the same source state needs no repeated check.
+- Before using library, package, or framework features, confirm availability in dependency files
   (package.json, composer.json, *.csproj, requirements.txt, go.mod, Cargo.toml, or equivalent).
-- Check referenced dependencies' installed versions. Consult documentation for those versions.
+  Consult documentation for the installed versions.
 
 ## When uncertain
 
