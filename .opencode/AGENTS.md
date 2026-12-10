@@ -98,7 +98,8 @@ Keep npm, pinned dependencies, and `Plugin.define` default exports. Explain narr
 | `npm run test:native:minimum` | Same checks on oldest published supported runtime. |
 | `npm run test:render` | Render the shared value view with Bun. |
 
-After changing code, tests, or tooling configuration, run `npm run lint:fix` and `npm run format`, then `npm run check`.
+After changing code, tests, or JSON or JSONC files, run `npm run lint:fix`, then `npm run format`, then
+`npm run check`.
 
 Use Node 22.18 or newer. Rendered value-view tests need Bun on PATH.
 Native installation supports x64 Linux/Windows. Source TUI activation needs Linux `script`; report skips elsewhere.
