@@ -29,7 +29,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   `AGENTS.md` Shell Safety lists the commands agents must not run. Agents run project scripts through the shell, so
   `shell.env` scrubbing covers them.
 - Keep permissions minimal. Add a rule only when it changes behavior; never restate a default or an inherited rule.
-- Read-only agents inherit the global shell policy. Their prompts forbid commands that change source files, Git
+- Read-only agents inherit the global shell policy. Their prompts forbid commands that change tracked files, Git
   state, or remote services. Reviewers and the planner can run existing tests and checks.
   Root `AGENTS.md` prefers the native `read`, `grep`, and `glob` tools for file reads and searches.
 - Builder is the primary integrator. Planner/reviewers are read-only leaves. Built-in general is an editing worker;
