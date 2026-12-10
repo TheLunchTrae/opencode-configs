@@ -31,7 +31,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - Keep permissions minimal. Add a rule only when it changes behavior; never restate a default or an inherited rule.
 - Read-only agents inherit the global shell policy. Their prompts forbid commands that change files, Git state, or
   remote services.
-  File reads and searches use the native `read`, `grep`, and `glob` tools.
+  Root `AGENTS.md` prefers the native `read`, `grep`, and `glob` tools for file reads and searches.
 - Builder is the primary integrator. Planner/reviewers are read-only leaves. Built-in general is an editing worker;
   explore keeps its native tool limits and only adds Code Mode. Keep delegation exact and deny by default.
   No routes from reviewers to writers. Verify transitive reachability and the depth ceiling without granting tools
@@ -67,7 +67,8 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   check it after each OpenCode update. The catalog lists only the tools that the agent's rules allow, and permission
   rules apply to each call that a script makes. The native `explore` rules deny `execute`, so its agent config allows
   it. `summary` and `title` deny all tools. The other agents, including `compaction`, keep the native `execute` allow.
-  Root `AGENTS.md` permits Code Mode scripts that call dedicated tools. Keep that exception when you edit its rules.
+  Root `AGENTS.md` prefers the dedicated tools and permits Code Mode scripts, pipelines, and other scripts when
+  single calls fit the work poorly. Keep its `Bun.write` rule when you edit that section.
 - `cli.json` holds the terminal client settings, such as the theme. V2 ignores `tui.json` after `cli.json` exists.
   `themes/pink.json` uses the V1 theme format, which V2 still renders.
 
