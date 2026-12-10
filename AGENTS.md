@@ -176,7 +176,8 @@ still apply.
 - Role, scope, permission, approval, secret-access, and shell safety rules apply to everything a script or pipeline
   does. A read-only role does not change files through one. Neither reads a path that the `read` tool denies.
 - In Code Mode, change files with `tools.write`, `tools.edit`, or `tools.patch`. Do not use `Bun.write`, because it
-  skips the plugin checks on file changes.
+  skips the comment guard.
+- For actions that Shell Safety lists, get that specific approval first.
 - File changes from a shell command or a script outside Code Mode skip the comment guard. Inspect the resulting diff.
 - Remove temporary script files that the task created, unless they are a requested deliverable.
 - If no permitted mechanism can complete an operation, report the limitation.
@@ -237,7 +238,7 @@ and infrastructure changes within the assigned scope and permissions.
   Evidence from this session for the same source state needs no repeated check.
 - Before using library, package, or framework features, confirm availability in dependency files
   (package.json, composer.json, *.csproj, requirements.txt, go.mod, Cargo.toml, or equivalent).
-  Consult documentation for the installed versions.
+  Check the installed versions and consult documentation for them.
 
 ## When uncertain
 
