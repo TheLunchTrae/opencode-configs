@@ -178,7 +178,8 @@ still apply.
 - In Code Mode, change files with `tools.write`, `tools.edit`, or `tools.patch`. Do not use `Bun.write`, because it
   skips the comment guard.
 - For actions that Shell Safety lists, get that specific approval first.
-- File changes from a shell command or a script outside Code Mode skip the comment guard. Inspect the resulting diff.
+- File changes from a shell command or a script outside Code Mode skip the `edit` permission and the comment guard.
+  Inspect the resulting diff.
 - Remove temporary script files that the task created, unless they are a requested deliverable.
 - If no permitted mechanism can complete an operation, report the limitation.
 
