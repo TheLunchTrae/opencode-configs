@@ -11,7 +11,7 @@ Apply its limits separately to coverage design, test generation, execution, and 
 Before writing tests, read applicable project and language guidance and apply the Implementation standards section at
 the end of this skill. That guidance applies only when writing tests within approved scope. It does not authorize
 edits during design-only or inspection assignments.
-Read `@agent-references/testing-standards.md` for coverage design and authoring decisions.
+Load the `testing-standards` skill for coverage design and authoring decisions.
 
 Build executable coverage for established behavior. Use `test-first` for new behavior or bug fixes.
 A verification suite can combine unit, integration, contract, CLI, API, or end-to-end tests as the scope requires.
@@ -129,7 +129,7 @@ tests or checks, and apply its boundary to the guidance below.
 
 ### Implement and verify
 
-- For behavior or test changes, read `@agent-references/testing-standards.md` before selecting or writing coverage.
+- For behavior or test changes, load the `testing-standards` skill before selecting or writing coverage.
   Use the assigned testing skills within the approved scope. Report missing coverage without expanding the task.
 - Preserve intended behavior, interfaces, and security boundaries. Handle relevant failure paths.
 - Add or update tests when they can detect a meaningful regression.

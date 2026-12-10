@@ -39,6 +39,10 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - Skills are native `skills/<name>/SKILL.md` files with discoverable descriptions. Load stack guidance only for
   relevant work. Do not recreate language personas, automatic stage fan-out, or universal response envelopes.
 - Conditional references remain under the hidden `agent-references` reference in `references/agent/`.
+  Keep a reference only for guidance that is read rarely. Guidance that every agent needs lives in root `AGENTS.md`,
+  such as Coding Standards. Guidance with one main consumer lives in that prompt, such as delegation and completion in
+  the primary agent. The `delivery` skill carries its own short copy of the completion checks.
+  A procedure with a clear trigger and several consumers is a skill, such as `testing-standards`.
   Verify moved-file consumers during migrations; hidden visibility grants no permission.
 - Agents and skills hold their own copies of shared guidance. When you change a copied section, change every copy.
   The copies differ only in heading levels and in the sentences that state their scope.
