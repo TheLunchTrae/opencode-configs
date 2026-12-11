@@ -91,11 +91,15 @@ Keep npm, pinned dependencies, and `Plugin.define` default exports. Explain narr
 
 | Command | Purpose |
 | --- | --- |
-| `npm run check` | Type check, strict lint, formatting check, and unit tests. |
+| `npm run lint:fix` | Apply ESLint fixes. |
 | `npm run format` | Format plugin/extension code, tests, and tooling configuration. |
+| `npm run check` | Type check, strict lint, formatting check, and unit tests. |
 | `npm run test:native` | Install and verify newest supported V2 runtime, then exercise native integration. |
 | `npm run test:native:minimum` | Same checks on oldest published supported runtime. |
 | `npm run test:render` | Render the shared value view with Bun. |
+
+After changing code, tests, or JSON or JSONC files, run `npm run lint:fix`, then `npm run format`, then
+`npm run check`.
 
 Use Node 22.18 or newer. Rendered value-view tests need Bun on PATH.
 Native installation supports x64 Linux/Windows. Source TUI activation needs Linux `script`; report skips elsewhere.
