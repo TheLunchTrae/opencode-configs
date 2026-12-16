@@ -4,7 +4,6 @@
   "shell": "C:/Program Files/Git/bin/bash.exe",
   "policies": [{ "action": "provider.use", "resource": "opencode", "effect": "deny" }],
   "model": "anthropic/claude-opus-5-5",
-  "default_agent": "builder",
   "experimental": {
     "subagent_depth": 1,
     "full_codemode": true,
@@ -156,11 +155,13 @@
     { "action": "playwright_*", "resource": "*", "effect": "ask" }
   ],
   "agents": {
-    "build": {
-      "disabled": true
-    },
     "plan": {
-      "disabled": true
+      "model": "anthropic/claude-opus-5-5#high",
+      "permissions": [
+        { "action": "external_directory", "resource": "~/.opencode/plan/*", "effect": "allow" },
+        { "action": "edit", "resource": "~/.opencode/plan/*", "effect": "allow" },
+        { "action": "subagent", "resource": "explore", "effect": "allow" }
+      ]
     },
     "general": {
       "color": "#8AF793",

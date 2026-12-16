@@ -53,7 +53,15 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - Read-only agents inherit the global shell policy. Their prompts forbid commands that change tracked files, Git
   state, or remote services. Reviewers and the planner can run existing tests and checks.
   Root `AGENTS.md` prefers the native `read`, `grep`, and `glob` tools for file reads and searches.
-- Builder is the primary integrator. Planner/reviewers are read-only leaves that write only temporary files.
+- Native `build` is the default primary agent and the primary integrator. `agents/build.md` supplies its prompt,
+  model, and permissions and merges into the native agent, which already allows `question`. `build` is OpenCode's
+  default agent ID, and the app falls back to it by name. Do not set `default_agent` or add a replacement primary.
+- Native `plan` is the only other primary agent. The user selects it for large tasks. It discusses the plan in the
+  conversation and writes plan files only when asked, in `~/.opencode/plan/`. It has no handoff tool: the user
+  switches to `build`, which continues in the same session. Its native guard denies other edits. Global rules come
+  after that guard, so `agents.plan` allows the plan folder again for `edit` and `external_directory`.
+  It delegates only to `explore`.
+- Planner/reviewers are read-only leaves that write only temporary files.
   Built-in general is an editing worker; explore keeps its native tool limits and only adds Code Mode. Keep
   delegation exact and deny by default. No routes from reviewers to writers. Keep `experimental.subagent_depth` at
   one so a primary agent can start workers but workers cannot start another subagent layer. V2 ignores a top-level
@@ -68,7 +76,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   Verify moved-file consumers during migrations; hidden visibility grants no permission.
 - Agents and skills hold their own copies of shared guidance. When you change a copied section, change every copy.
   The copies differ only in heading levels and in the sentences that state their scope.
-  - Implementation guidance: `agents/builder.md` and `skills/verification-tests/SKILL.md`.
+  - Implementation guidance: `agents/build.md` and `skills/verification-tests/SKILL.md`.
   - Reviewer standards, review target, and review criteria: `agents/code-reviewer.md`,
     `agents/security-reviewer.md`, and `skills/test-audit/SKILL.md`.
 - Keep required references and guidance with standalone skills. Skills cannot override role or authorization limits.
