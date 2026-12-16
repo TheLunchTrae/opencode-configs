@@ -5,7 +5,6 @@
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.mjs tests/*.test.ts",
     "test:native": "node tests/run-native.mjs",
-    "test:native:minimum": "node tests/run-native.mjs minimum",
     "test:render": "bun test --preload @opentui/solid/preload ./tests/value-view.native.ts",
     "typecheck": "tsc --project tsconfig.json",
     "lint": "eslint . --max-warnings 0",

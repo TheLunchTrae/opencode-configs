@@ -19,9 +19,16 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   behavior before changing runtime assumptions. Do not infer loading or permissions from JSON parsing alone.
 - Preserve system edit approval, global edit and subagent denials, ordered shell rules, the `external_directory`
   approval rule, and secret read guards. OpenCode appends agent rules to global rules. The last matching rule wins.
-- The `external_directory` allow after the approval rule covers OpenCode's temporary folder, `os.tmpdir()` plus
-  `opencode`. The pattern names the Windows default, `~/AppData/Local/Temp/opencode`, so a custom `TEMP` folder still
-  asks. A global `edit` allow for the same folder follows the global edit deny, so every agent can write there.
+- The `external_directory` allows after the approval rule cover the Windows temporary folder, which holds OpenCode's
+  own folder, `os.tmpdir()` plus `opencode`. `*/AppData/Local/Temp/*` matches the folder however the user folder is
+  spelled, such as an 8.3 short name in `TEMP`, and Git Bash `/c/...` paths, which OpenCode converts to `C:/...`.
+  A custom `TEMP` folder elsewhere still asks. A global `edit` allow for the same pattern follows the global edit
+  deny, so every agent can write there. Git Bash maps `/tmp` to the temporary folder, but OpenCode resolves `/tmp`
+  to `C:\tmp`, so `?:/tmp/*` lets shell commands `cd /tmp/...`. File tools that use `/tmp` reach `C:\tmp` instead;
+  agents without a general `edit` allow cannot write there. Root `AGENTS.md` tells agents to write temporary paths
+  as `~/AppData/Local/Temp/...`.
+- For shell commands, OpenCode checks `external_directory` only for the `workdir` argument and literal `cd`, `chdir`,
+  and `pushd` targets. A target with a variable, such as `cd "$TEMP"`, is not checked.
 - Write permissions as ordered `permissions` arrays of `action`, `resource`, and `effect` objects. Use this form in
   `opencode.jsonc` and in agent frontmatter. Use the V2 action names `shell`, `subagent`, and `edit`.
   Do not use the V1 names `bash`, `task`, `write`, or `patch`. Convert all of a file's frontmatter at once.
@@ -68,16 +75,22 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   position, and for `$` or backtick expansions; `rm -rf` and `rm -fr` are denied. `find` asks for its delete and execute
   actions, `xargs` asks before it runs `rm`, and `sudo` asks. `rm` with a path outside the project, such as
   `rm ../other/file.txt`, runs without approval. PowerShell (`powershell` and `pwsh`) and `cmd` ask, because they can
-  delete recursively without `rm`. `rimraf` asks, also through `npx`, `pnpm dlx`, and `bunx`. Not matched: other
-  capitalizations, such as `PowerShell`.
+  delete recursively without `rm`. `rimraf` asks, also through `npx`, `pnpm dlx`, and `bunx`. On Linux, other
+  capitalizations, such as `PowerShell`, are not matched.
+- Temporary-folder deletes: `rm` with options runs without approval when one option word is followed by one path that
+  starts with `~/AppData/Local/Temp/`, `/tmp/`, `$TEMP/`, or `$TMP/`, the variables also after `"`, with at least one
+  character after the slash. These allows come after the `rm` asks and denies. Later rules restore the earlier result
+  for a second word after the options or a `..`: `rm -* * ?*` and `rm -* *..*` ask, and their `rm -rf` and `rm -fr`
+  forms deny. So a second path, a redirection such as `2>/dev/null`, `--`, or a second option word keeps the earlier
+  ask or deny. The rules do not change non-temporary deletes. `rm` without options and with `$TEMP` still asks.
 - Data loss outside Git asks: Docker prune commands, `docker volume rm` and `remove`, `docker compose down` and
   `docker-compose down` with `-v` or `--volumes`, `dotnet ef database drop`, Doctrine `:drop` commands,
   `prisma migrate reset`, `--force-reset`, `--accept-data-loss`, and `dropdb`. The Doctrine, Prisma, and option
   rules match anywhere in a command, such as `php bin/console doctrine:database:drop`, and so also ask for quoted
   text such as commit messages and search patterns. Not matched: Laravel `artisan migrate:fresh`, `migrate:reset`,
   and `db:wipe`, and `docker rm -v` and `docker compose rm -v`.
-- Git and GitHub deletes that agents rarely need are denied, and those they might need ask. OpenCode matches shell
-  rules case-sensitively, so `-d` and `-D` need separate rules.
+- Git and GitHub deletes that agents rarely need are denied, and those they might need ask. OpenCode on Linux matches
+  shell rules case-sensitively, so `-d` and `-D` need separate rules. The Windows build ignores case in shell rules.
   Ask: `git branch` options that delete, force, or overwrite a branch (`-d`, `-D`, one letter before either,
   `--delete`, `-f`, `--forc` and `--force`, `-M`, and `-C`), `git branch` run through `xargs`, `git tag` with `-d`
   after the tag name or an abbreviated `--delete`, `git reflog write`, `git update-ref`, and plain
@@ -194,7 +207,6 @@ Keep npm, pinned dependencies, and `Plugin.define` default exports. Explain narr
 | `npm run format` | Format plugin/extension code, tests, and tooling configuration. |
 | `npm run check` | Type check, strict lint, formatting check, and unit tests. |
 | `npm run test:native` | Install and verify newest supported V2 runtime, then exercise native integration. |
-| `npm run test:native:minimum` | Same checks on oldest published supported runtime. |
 | `npm run test:render` | Render the shared value view with Bun. |
 
 After changing code, tests, or JSON or JSONC files, run `npm run lint:fix`, then `npm run format`, then
@@ -214,8 +226,10 @@ Report native loading separately from model-assisted execution.
 Do not send paid provider requests or use real credentials in test fixtures. Native tests that need tool calls use the
 local mock provider in `tests/native-session.ts`.
 
-The native runner selects from the published supported range and uses fresh temporary state. Registry/installation
-failures stop the run; do not silently fall back to a cached binary. Report unavailable checks and preexisting failures.
+The user always runs the newest OpenCode release. `engines.opencode` is a caret range so that new releases need no
+pin change. Run native tests and probes only against the newest release in that range; do not test older releases.
+The native runner installs that release and uses fresh temporary state. Registry/installation failures stop the run;
+do not silently fall back to a cached binary. Report unavailable checks and preexisting failures.
 
 ## Plugin contracts
 

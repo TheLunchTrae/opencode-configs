@@ -154,14 +154,15 @@ requirements.
 
 Most shell commands run without approval. The configuration blocks some destructive commands, including rarely needed
 Git and GitHub deletes and package publishing. It asks before `git push`, GitHub changes, `sudo`, branch deletion,
-`rm` with options, PowerShell and `cmd`, commands that discard uncommitted work, database and container volume drops,
-and other deletes an agent might need.
+`rm` with options outside the temporary folder, PowerShell and `cmd`, commands that discard uncommitted work,
+database and container volume drops, and other deletes an agent might need.
 Do not run the following kinds of commands without the user's specific approval.
 When a step needs one, give the user the exact command and its effect, and wait. The user runs any command the
 configuration blocks.
 
-- Commands that delete files or directories, other than files the task created inside the worktree. This includes
-  `rm -r`, `git clean`, `find -delete`, `xargs rm`, `rimraf`, and PowerShell `Remove-Item`.
+- Commands that delete files or directories, other than files the task created inside the worktree or the temporary
+  folder below. This includes `rm -r`, `git clean`, `find -delete`, `xargs rm`, `rimraf`, and PowerShell
+  `Remove-Item`.
 - Commands that discard uncommitted work, such as `git reset --hard`, `git checkout` or `git restore` on worktree
   paths, `git stash drop`, `git stash clear`, and forced branch switches. Use `git switch` to change branches,
   because a `git checkout` argument can also name a path.
@@ -171,8 +172,9 @@ configuration blocks.
 - Commands that publish or unpublish packages.
 - Commands that drop or reset databases, prune container volumes, or delete cluster or cloud resources.
 - Commands that run downloaded content, such as piping `curl` or `wget` output into a shell or interpreter.
-- Commands that write outside the worktree, including dotfiles, global configuration, global package installs, and
-  other repositories. A linked worktree that the task adds with `git worktree add` is part of the task's worktree.
+- Commands that write outside the worktree and the temporary folder, including dotfiles, global configuration,
+  global package installs, and other repositories. A linked worktree that the task adds with `git worktree add` is
+  part of the task's worktree.
 - `sudo`, disk and filesystem tools, recursive permission or ownership changes, shutdowns, restarts, and commands
   that stop processes the task did not start.
 - Commands that read, print, or copy secret values, credentials, or `.env` contents. Shell reads skip the `read`
@@ -235,8 +237,14 @@ still apply.
 - File changes from a shell command or a script outside Code Mode skip the `edit` permission and the comment guard.
   Inspect the resulting diff.
 - When a task needs a temporary file, such as a script file, create it in OpenCode's temporary folder,
-  `~/AppData/Local/Temp/opencode`. Every agent may create and change files there without approval.
-  Remove the temporary files that the task created, unless they are a requested deliverable.
+  `~/AppData/Local/Temp/opencode`. Every agent may read, create, and change files anywhere in
+  `~/AppData/Local/Temp`, delete the ones the task created, and run shell commands there, without approval.
+  Write temporary paths in this `~` form in file tools and shell commands. Git Bash also names the folder `/tmp`,
+  `$TEMP`, and `$TMP`, but file tools resolve `/tmp` to `C:\tmp`.
+- Delete a temporary file or folder with one `rm` command per path and nothing after the path, such as
+  `rm -rf ~/AppData/Local/Temp/opencode/<name>`. A command with several paths, `..`, or a redirection asks or is
+  denied; if it is denied, delete each path with its own command. Remove the temporary files that the task created,
+  unless they are a requested deliverable.
 - If no permitted mechanism can complete an operation, report the limitation.
 
 ### Project commands and deliverables
