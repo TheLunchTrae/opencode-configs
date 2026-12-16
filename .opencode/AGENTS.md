@@ -94,6 +94,8 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   it. `summary` and `title` deny all tools. The other agents, including `compaction`, keep the native `execute` allow.
   Root `AGENTS.md` prefers the dedicated tools and permits Code Mode scripts, pipelines, and other scripts when
   single calls fit the work poorly. Keep its `Bun.write` rule when you edit that section.
+- `experimental.codemode_agents` lets Code Mode scripts start subagents with `agent()` and make single model calls
+  with `llm()`. The `subagent` rules and the depth ceiling still limit which agents a script can start.
 - `experimental.home_memory` gives sessions a shared `memory/`, `docs/`, and `scripts/` workspace in
   `~/.local/share/opencode/files/`, and a daily maintenance session in the home directory that reads recent
   conversations. It adds no permission rules, so the configuration allows that folder as an external directory.
