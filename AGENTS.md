@@ -152,9 +152,9 @@ requirements.
 
 ## Shell Safety
 
-Most shell commands run without approval. The configuration blocks a few whole commands, including rarely needed Git
-and GitHub deletes. It asks before `git commit`, `git push`, `git stash`, `git checkout`, `sudo`, branch deletion, and
-other deletes an agent might need. Do not run the following kinds of commands without the user's specific approval.
+Most shell commands run without approval. The configuration blocks some destructive commands, including rarely needed
+Git and GitHub deletes. It asks before `git commit`, `git push`, `git stash`, `git checkout`, `sudo`, branch deletion,
+and other deletes an agent might need. Do not run the following kinds of commands without the user's specific approval.
 When a step needs one, give the user the exact command and its effect, and wait. The user runs any command the
 configuration blocks.
 
