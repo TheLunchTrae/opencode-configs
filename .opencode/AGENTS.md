@@ -53,8 +53,9 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - Read-only agents inherit the global shell policy. The planner and reviewer prompts forbid commands that change
   tracked files, Git state, or remote services. Reviewers and the planner can run existing tests and checks.
   Native `plan` has no authored prompt: its native text forbids file changes and implementation, and root
-  `AGENTS.md` authorization rules cover Git and remote actions. Like the planner and reviewers, it denies the GitHub
-  and Playwright MCP tools.
+  `AGENTS.md` authorization rules cover commits, pushes, and other externally visible actions. Nothing stops `plan`
+  from changing local Git state, such as with `git switch -c` or `git add`. Like the planner and reviewers, it
+  denies the GitHub and Playwright MCP tools.
   Root `AGENTS.md` prefers the native `read`, `grep`, and `glob` tools for file reads and searches.
 - Native `build` is the default primary agent and the primary integrator. `agents/build.md` supplies its prompt,
   model, and permissions and merges into the native agent, which already allows `question`. `build` is OpenCode's
@@ -113,7 +114,10 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   conversations. It adds no permission rules, so the configuration allows that folder as an external directory.
   Agent `edit` rules still decide who writes there. Maintenance can also add skills to the global `skills/` folder,
   which is this repository when installed.
-- `cli.json` holds the terminal client settings, such as the theme. V2 ignores `tui.json` after `cli.json` exists.
+- `cli.json` holds the terminal client settings, such as the theme and keybinds. V2 ignores `tui.json` after
+  `cli.json` exists. In the full-screen TUI, Tab cycles agents forward and Shift+Tab cycles them back, as in Kilo,
+  while no autocomplete list, dialog, or form is open; those keep Tab. `mini` has no agent cycling. The V2 default
+  binds `agent.cycle` to Shift+Tab and leaves `agent.cycle.reverse` unbound.
   `themes/pink.json` uses the V1 theme format, which V2 still renders.
 
 ## Plugin tooling

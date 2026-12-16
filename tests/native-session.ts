@@ -208,7 +208,9 @@ export const nativeFixture = async (
   );
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
+    // OpenCode expands `~` in permission rules from the OS home directory, which Windows reads from USERPROFILE.
     HOME: root,
+    USERPROFILE: root,
     XDG_CONFIG_HOME: join(root, 'config'),
     XDG_DATA_HOME: join(root, 'data'),
     XDG_STATE_HOME: join(root, 'state'),
