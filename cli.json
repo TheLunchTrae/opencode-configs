@@ -9,6 +9,7 @@
   },
   "session": {
     "thinking": "show",
+    "verbosity": "medium",
     "permissions": "prompt"
   }
 }
