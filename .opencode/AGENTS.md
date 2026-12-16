@@ -34,21 +34,21 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   pushes, and other externally visible actions. Agents run project scripts through the shell, so `shell.env`
   scrubbing covers them.
 - Package publishing is denied: `npm publish` and `npm unpublish` with their `npm pu` and `npm unp` abbreviations,
-  `pnpm publish`, `bun publish`, `yarn publish`, `yarn npm publish`, `cargo publish`, `cargo yank`,
-  `dotnet nuget push`, `dotnet nuget delete`, `twine upload`, also through `python -m` and `python3 -m`,
-  `uv publish`, `poetry publish`, `hatch publish`, `gem push`, `deno publish`, and `vsce publish`.
-- Remote, account, and global configuration changes ask: `git push` and `git lfs push`, Git global options before
-  `push` such as `git -C <dir> push`, `gh` commands other than the allowed ones, `docker push`, `terraform apply`
-  and `destroy`, npm registry, account, configuration, and token commands, `cargo login`, `logout`, and `owner`,
-  `composer config`, and `git config` with `--global` or `--system`. The push rule for global options also asks
-  for `git -C <dir> stash push`. `gh pr create` and `gh repo sync` can push, so `gh` writes ask like `git push`.
-  The allowed `gh` commands are `--version`; `auth status`; `issue list`, `status`, and `view`; `label list`;
-  `pr checkout`, `checks`, `diff`, `list`, `status`, and `view`; `release download`, `list`, and `view`;
-  `repo clone` and `view`; `run download`, `list`, `view`, and `watch`; `search`; `workflow list` and `view`; and
-  `api`. They ask again for `auth status` with `-t` or `--show-token`, `pr checkout` with `-f` or `--force`, and
-  `release download --clobber`. `gh api` asks again for `-X`, `--method`, `-f`, `-F`, and `--input`. The `-f`
-  rule also matches `--field`, `--raw-field`, and `-f` inside a path such as `contents/my-feature.md`. A `-X GET`
-  read and a GraphQL query with `-f` also ask.
+  `pnpm publish`, `bun publish`, `yarn publish`, `yarn npm publish`, `cargo publish`, `cargo yank`, `dotnet nuget push`,
+  `dotnet nuget delete`, `twine upload`, also through `python -m` and `python3 -m`, `uv publish`, `poetry publish`,
+  `hatch publish`, `gem push`, `deno publish`, and `vsce publish`, also through `npx`, `pnpm`, and `bunx`.
+- Remote, account, and global configuration changes ask: `git push` and `git lfs push`, Git global options before `push`
+  such as `git -C <dir> push`, `gh` commands other than the allowed ones, `docker push`, `terraform apply` and
+  `destroy`, npm registry, account, configuration, and token commands, `cargo login`, `logout`, and `owner`,
+  `composer config`, and `git config` with `--global` or `--system`, also for reads. The push rule for global options
+  also asks for `git -C <dir> stash push`. `gh pr create` and `gh repo sync` can push, so `gh` writes ask like
+  `git push`. The allowed `gh` commands are `--version` and `version`; `auth status`; `issue list`, `status`, and
+  `view`; `label list`; `pr checkout`, `checks`, `diff`, `list`, `status`, and `view`; `release download`, `list`, and
+  `view`; `repo clone` and `view`; `run download`, `list`, `view`, and `watch`; `search`; `workflow list` and `view`;
+  and `api`. They ask again for `auth status` with `-t` or `--show-token`, `pr checkout` with `-f` or `--force`, and
+  `release download --clobber`. `gh api` asks again for `-X`, `--method`, `-f`, `-F`, and `--input`. The `-f` rule also
+  matches `--field`, `--raw-field`, and `-f` inside a path such as `contents/my-feature.md`. A `-X GET` read and a
+  GraphQL query with `-f` also ask.
 - Local Git work runs without approval: commits, amends, rebases, merges, stashes, branch creation and switches,
   and worktrees. These Git rules ask because they discard uncommitted work, remove references, or stage ignored
   files: `git checkout` with `--`, with an argument that contains `.` or ends in `/`, with `-f` or `--force` and
@@ -65,15 +65,17 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   edits there. `git worktree add ../topic`, `git -C ../topic`, and path arguments such as `cat ../topic/README.md`
   do not ask.
 - Deletes: `rm` without options runs without approval. Its exceptions ask for unquoted options after a space, in any
-  position, and for `$` or backtick expansions; `rm -rf` and `rm -fr` are denied. `find` asks for its delete and
-  execute actions, `xargs` asks before it runs `rm`, and `sudo` asks. `rm` with a path outside the project, such
-  as `rm ../other/file.txt`, runs without approval. PowerShell (`powershell` and `pwsh`) and `cmd` ask, because
-  they can delete recursively without `rm`. `rimraf` asks, also through `npx`. Not matched: other capitalizations,
-  such as `PowerShell`.
+  position, and for `$` or backtick expansions; `rm -rf` and `rm -fr` are denied. `find` asks for its delete and execute
+  actions, `xargs` asks before it runs `rm`, and `sudo` asks. `rm` with a path outside the project, such as
+  `rm ../other/file.txt`, runs without approval. PowerShell (`powershell` and `pwsh`) and `cmd` ask, because they can
+  delete recursively without `rm`. `rimraf` asks, also through `npx`, `pnpm dlx`, and `bunx`. Not matched: other
+  capitalizations, such as `PowerShell`.
 - Data loss outside Git asks: Docker prune commands, `docker volume rm` and `remove`, `docker compose down` and
   `docker-compose down` with `-v` or `--volumes`, `dotnet ef database drop`, Doctrine `:drop` commands,
   `prisma migrate reset`, `--force-reset`, `--accept-data-loss`, and `dropdb`. The Doctrine, Prisma, and option
-  rules match anywhere in a command, such as `php bin/console doctrine:database:drop`.
+  rules match anywhere in a command, such as `php bin/console doctrine:database:drop`, and so also ask for quoted
+  text such as commit messages and search patterns. Not matched: Laravel `artisan migrate:fresh`, `migrate:reset`,
+  and `db:wipe`, and `docker rm -v` and `docker compose rm -v`.
 - Git and GitHub deletes that agents rarely need are denied, and those they might need ask. OpenCode matches shell
   rules case-sensitively, so `-d` and `-D` need separate rules.
   Ask: `git branch` options that delete, force, or overwrite a branch (`-d`, `-D`, one letter before either,

@@ -8,6 +8,7 @@ const cases: [string, boolean][] = [
   ['wc -l README.md', true],
   ['git log --oneline | sort | uniq -c', true],
   ['git commit -m "Clean up imports and restore parser behavior"', true],
+  ['git commit -m "Add vsce publish step to release workflow"', true],
   ['git checkout -b topic', true],
   ['git switch main', true],
   ['git worktree add -b topic ../topic', true],
@@ -42,6 +43,7 @@ const cases: [string, boolean][] = [
   ['cargo yank --version 1.0.0', false],
   ['python3 -m twine upload dist/fixture.tar.gz', false],
   ['twine upload dist/fixture.tar.gz', false],
+  ['npx @vscode/vsce publish', false],
   ['git reset origin/main --hard', false],
   ['kubectl delete pod fixture', false],
 ];
