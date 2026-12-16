@@ -159,7 +159,7 @@ export interface NativeFixture {
 
 /**
  * Builds an isolated global configuration with the given repository plugins, a mock model, and Code Mode disabled so
- * plugin tools are offered directly. `config` is merged over the fixture configuration.
+ * tools are offered directly. `config` is merged over the fixture configuration.
  */
 export const nativeFixture = async (
   plugins: readonly string[],
@@ -267,5 +267,5 @@ export const repositoryPolicy = async () => {
 /** Asserts that the run exited cleanly and that the mock provider offered the scripted tool call. */
 export const assertToolRan = (result: NativeRun, offered: boolean): void => {
   assert.equal(result.status, 0, `opencode run failed:\n${result.stderr}\n${result.stdout}`);
-  assert.ok(offered, `the plugin tool was not offered to the model:\n${result.stdout}`);
+  assert.ok(offered, `the scripted tool call was not offered to the model:\n${result.stdout}`);
 };
