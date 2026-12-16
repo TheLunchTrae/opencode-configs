@@ -3,12 +3,11 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { maxSatisfying, minSatisfying, satisfies, valid } from 'semver';
+import { maxSatisfying, satisfies, valid } from 'semver';
 
-export function selectVersion(versions, range, mode) {
-  assert.ok(['latest', 'minimum'].includes(mode), `Unknown native selection: ${mode}`);
+export function selectVersion(versions, range) {
   assert.ok(Array.isArray(versions) && versions.every((version) => typeof version === 'string'));
-  const version = (mode === 'minimum' ? minSatisfying : maxSatisfying)(versions, range);
+  const version = maxSatisfying(versions, range);
   assert.ok(version !== null, `No published OpenCode version satisfies ${range}`);
   return version;
 }
@@ -29,7 +28,7 @@ export function verifyVersion(output, expected, range) {
   );
 }
 
-export async function withNativeRuntime(mode, action) {
+export async function withNativeRuntime(action) {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const range = manifest.engines.opencode;
   assert.equal(process.arch, 'x64', 'Native test installation requires x64');
@@ -61,8 +60,8 @@ export async function withNativeRuntime(mode, action) {
   };
   try {
     const versions = JSON.parse(run(process.execPath, [npmCli, 'view', '@opencode/cli', 'versions', '--json']));
-    const version = selectVersion(versions, range, mode);
-    console.log(`Native OpenCode: selected ${version} (${mode}, supported ${range})`);
+    const version = selectVersion(versions, range);
+    console.log(`Native OpenCode: selected ${version} (newest in ${range})`);
     run(
       process.execPath,
       [

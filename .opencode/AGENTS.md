@@ -207,7 +207,6 @@ Keep npm, pinned dependencies, and `Plugin.define` default exports. Explain narr
 | `npm run format` | Format plugin/extension code, tests, and tooling configuration. |
 | `npm run check` | Type check, strict lint, formatting check, and unit tests. |
 | `npm run test:native` | Install and verify newest supported V2 runtime, then exercise native integration. |
-| `npm run test:native:minimum` | Same checks on oldest published supported runtime. |
 | `npm run test:render` | Render the shared value view with Bun. |
 
 After changing code, tests, or JSON or JSONC files, run `npm run lint:fix`, then `npm run format`, then
@@ -227,8 +226,10 @@ Report native loading separately from model-assisted execution.
 Do not send paid provider requests or use real credentials in test fixtures. Native tests that need tool calls use the
 local mock provider in `tests/native-session.ts`.
 
-The native runner selects from the published supported range and uses fresh temporary state. Registry/installation
-failures stop the run; do not silently fall back to a cached binary. Report unavailable checks and preexisting failures.
+The user always runs the newest OpenCode release. `engines.opencode` is a caret range so that new releases need no
+pin change. Run native tests and probes only against the newest release in that range; do not test older releases.
+The native runner installs that release and uses fresh temporary state. Registry/installation failures stop the run;
+do not silently fall back to a cached binary. Report unavailable checks and preexisting failures.
 
 ## Plugin contracts
 
