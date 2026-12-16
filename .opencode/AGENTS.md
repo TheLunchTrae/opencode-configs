@@ -36,7 +36,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - Package publishing is denied: `npm publish` and `npm unpublish` with their `npm pu` and `npm unp` abbreviations,
   `pnpm publish`, `bun publish`, `yarn publish`, `yarn npm publish`, `cargo publish`, `cargo yank`, `dotnet nuget push`,
   `dotnet nuget delete`, `twine upload`, also through `python -m` and `python3 -m`, `uv publish`, `poetry publish`,
-  `hatch publish`, `gem push`, `deno publish`, and `vsce publish`, also through `npx`, `pnpm`, and `bunx`.
+  `hatch publish`, `gem push`, `deno publish`, and `vsce publish`, also through `npx`, `pnpm`, `yarn`, and `bunx`.
 - Remote, account, and global configuration changes ask: `git push` and `git lfs push`, Git global options before `push`
   such as `git -C <dir> push`, `gh` commands other than the allowed ones, `docker push`, `terraform apply` and
   `destroy`, npm registry, account, configuration, and token commands, `cargo login`, `logout`, and `owner`,
@@ -87,13 +87,14 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   abbreviation and `-P`, and `gh` deletes of codespaces, gists, SSH and GPG keys, issues, labels, projects and their
   items and fields, repository autolinks, releases, release assets, deploy keys, workflow runs, secrets, and
   variables, including the `gh secret remove` and `gh variable remove` aliases.
-  Rules match the command as written. Branch and reflog rules have `git --no-pager` twins. Not matched: options
-  before a Git subcommand other than `push`, `reset --hard`, and `clean`, such as `git -C <dir> checkout .`;
-  options before other subcommands, such as `npm --registry <url> publish`; wrappers and leading assignments, such
-  as `command`, `env`, `bash -c`, and `GIT_PAGER=cat`; `xargs` with commands other than `git branch` and `rm`;
-  other abbreviated long options; and other option groups such as `-qf`, `-qM`, and `-vqD`. Interpreters such as
-  `node`, `python`, and `npx` run any code. Other cloud, container, and database commands run without approval,
-  such as `aws s3 rm`, `kubectl apply`, and SQL that a database client runs.
+  Rules match the command as written. Branch and reflog rules have `git --no-pager` twins. Not matched: options before a
+  Git subcommand other than `push`, `reset --hard`, and `clean`, such as `git -C <dir> checkout .`; options before other
+  subcommands, such as `npm --registry <url> publish`; wrappers and leading assignments, such as `command`, `env`,
+  `bash -c`, and `GIT_PAGER=cat`; `xargs` with commands other than `git branch` and `rm`; other abbreviated long
+  options; other option groups such as `-qf`, `-qM`, and `-vqD`; shell writes outside the project through `sed -i`,
+  `tee`, or redirections; and `curl` and `wget` requests that change remote services or pipe a download into a shell.
+  Interpreters such as `node`, `python`, and `npx` run any code. Other cloud, container, and database commands run
+  without approval, such as `aws s3 rm`, `kubectl apply`, and SQL that a database client runs.
 - Keep permissions minimal. Add a rule only when it changes behavior; never restate a default or an inherited rule.
 - Read-only agents inherit the global shell policy, so it lets them change local Git state. The planner and
   reviewer prompts forbid commands that change tracked files, Git state, or remote services. Reviewers and the
