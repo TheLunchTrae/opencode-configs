@@ -153,15 +153,17 @@ requirements.
 ## Shell Safety
 
 Most shell commands run without approval. The configuration blocks some destructive commands, including rarely needed
-Git and GitHub deletes. It asks before `git commit`, `git push`, `git stash`, `git checkout`, `sudo`, branch deletion,
-and other deletes an agent might need. Do not run the following kinds of commands without the user's specific approval.
+Git and GitHub deletes and package publishing. It asks before `git push`, GitHub changes, `sudo`, branch deletion,
+`rm` with options, commands that discard uncommitted work, and other deletes an agent might need.
+Do not run the following kinds of commands without the user's specific approval.
 When a step needs one, give the user the exact command and its effect, and wait. The user runs any command the
 configuration blocks.
 
 - Commands that delete files or directories, other than files the task created inside the worktree. This includes
   `rm -r`, `git clean`, `find -delete`, and `xargs rm`.
 - Commands that discard uncommitted work, such as `git reset --hard`, `git checkout` or `git restore` on worktree
-  paths, `git stash drop`, `git stash clear`, and forced branch switches.
+  paths, `git stash drop`, `git stash clear`, and forced branch switches. Use `git switch` to change branches,
+  because a `git checkout` argument can also name a path.
 - Commands that rewrite or remove pushed history, such as force pushes, pushes that delete branches or tags,
   `git filter-branch`, `git filter-repo`, reflog expiry, and object pruning. Rebase or amend only unpushed commits.
 - Commands that merge, close, or delete pull requests, issues, releases, repositories, or other GitHub resources.
@@ -169,7 +171,7 @@ configuration blocks.
 - Commands that drop or reset databases, prune container volumes, or delete cluster or cloud resources.
 - Commands that run downloaded content, such as piping `curl` or `wget` output into a shell or interpreter.
 - Commands that write outside the worktree, including dotfiles, global configuration, global package installs, and
-  other repositories.
+  other repositories. A linked worktree that the task adds with `git worktree add` is part of the task's worktree.
 - `sudo`, disk and filesystem tools, recursive permission or ownership changes, shutdowns, restarts, and commands
   that stop processes the task did not start.
 - Commands that read, print, or copy secret values, credentials, or `.env` contents. Shell reads skip the `read`

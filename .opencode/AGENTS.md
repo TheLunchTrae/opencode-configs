@@ -27,28 +27,53 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   Do not use the V1 names `bash`, `task`, `write`, or `patch`. Convert all of a file's frontmatter at once.
 - V2 does not send agent `request.body` values, such as V1 `options.reasoningEffort`, to the model.
   Set reasoning effort with a model variant.
-- Global shell policy relies on OpenCode's default `allow`. It blocks some destructive commands and asks before
-  `git commit`, `git push`, `git stash`, `git checkout`, and `sudo`. Root `AGENTS.md` Shell Safety lists the commands
-  agents must not run. Agents run project scripts through the shell, so `shell.env` scrubbing covers them.
+- Global shell policy relies on OpenCode's default `allow`. Commands run without approval unless they are hard to
+  reverse, discard uncommitted work, change remote services, registries, or accounts, or need elevated rights.
+  Rules ask or deny for those commands; the last match wins. Add an allow only to narrow an earlier ask.
+  Root `AGENTS.md` Shell Safety lists the commands agents must not run, and its authorization rules cover commits,
+  pushes, and other externally visible actions. Agents run project scripts through the shell, so `shell.env`
+  scrubbing covers them.
 - Package publishing is denied: `npm publish` and `npm unpublish` with their `npm pu` and `npm unp` abbreviations,
-  `pnpm publish`, `bun publish`, `cargo publish`, `cargo yank`, and `twine upload` through `python -m` and
-  `python3 -m`.
+  `pnpm publish`, `bun publish`, `yarn publish`, `yarn npm publish`, `cargo publish`, `cargo yank`,
+  `dotnet nuget push`, `dotnet nuget delete`, and `twine upload` through `python -m` and `python3 -m`.
+- Remote changes ask: `git push`, Git global options before `push` such as `git -C <dir> push`, `gh` commands
+  other than the allowed reads, npm registry, account, configuration, and token commands, `cargo login`, `logout`,
+  and `owner`, and `composer config`. `gh pr create` and `gh repo sync` can push, so `gh` writes ask like
+  `git push`. The allowed `gh` reads are `issue list`, `status`, and `view`; `pr checks`, `diff`, `list`, `status`,
+  and `view`; `release list` and `view`; `repo view`; `run list`, `view`, and `watch`; `search`; `workflow list` and
+  `view`; and `api`. `gh api` asks again for `-X`, `--method`, `-f`, `-F`, and `--input`. The `-f` rule also
+  matches `--field` and `--raw-field`. A `-X GET` read and a GraphQL query with `-f` also ask.
+- Local Git work runs without approval: commits, amends, rebases, merges, stashes, branch creation and switches,
+  and worktrees. These Git rules ask because they discard uncommitted work, remove references, or stage ignored
+  files: `git checkout` with `--`, with an argument that contains `.`, with `-f` or `--force` and its
+  abbreviations, or with `-B`; `git switch` with `-f`, `--force`, `-C`, `--force-create`, or `--discard-changes`
+  and its abbreviations; `git restore`, except `git restore --staged` without `-W` or `--worktree`;
+  `git stash drop`; Git global options before `reset --hard` or `clean`; and `git add` with `-f` or `--force`.
+  The `.` rule matches `.`, `./src`, and file names with an extension. Branch names cannot start with `.`, but the
+  rule also asks for names such as `release-1.2`. Not matched: `git checkout` paths without `.` or `--`, such as
+  `git checkout Makefile`, `-p` and `--patch`, and `git worktree add -B`. Root `AGENTS.md` tells agents to use
+  `git switch` to change branches.
+- Deletes: `rm` without options runs without approval. Its exceptions ask for unquoted options after a space, in any
+  position, and for `$` or backtick expansions; `rm -rf` and `rm -fr` are denied. `find` asks for its delete and
+  execute actions, `xargs` asks before it runs `rm`, and `sudo` asks.
 - Git and GitHub deletes that agents rarely need are denied, and those they might need ask. OpenCode matches shell
   rules case-sensitively, so `-d` and `-D` need separate rules.
   Ask: `git branch` options that delete, force, or overwrite a branch (`-d`, `-D`, one letter before either,
   `--delete`, `-f`, `--forc` and `--force`, `-M`, and `-C`), `git branch` run through `xargs`, `git tag` with `-d`
-  after the tag name or an abbreviated `--delete`, `git reflog write`, `git update-ref`, plain `git worktree remove`,
-  `gh cache delete`, `gh pr close` with `-d` or `--delete-branch`, and `gh api` DELETE requests in any of the
-  `DELETE`, `delete`, or `Delete` spellings.
+  after the tag name or an abbreviated `--delete`, `git reflog write`, `git update-ref`, and plain
+  `git worktree remove`. `gh` deletes that are not denied ask with the other `gh` writes.
   Deny: reflog `delete`, `drop`, and `expire`, `git stash clear`, tag deletion, `git remote remove`, forced worktree
   removal, mirror and prune pushes, `git prune`, `git gc --prune`, `git fetch --prune-tags` with its `--prune-`
   abbreviation and `-P`, and `gh` deletes of codespaces, gists, SSH and GPG keys, issues, labels, projects and their
   items and fields, repository autolinks, releases, release assets, deploy keys, workflow runs, secrets, and
   variables, including the `gh secret remove` and `gh variable remove` aliases.
   Rules match the command as written. Branch and reflog rules have `git --no-pager` twins. Not matched: options
-  before the subcommand, such as `git -C <dir>`; wrappers and leading assignments, such as `command`, `env`, and
-  `GIT_PAGER=cat`; `xargs` with commands other than `git branch`; other abbreviated long options; and other option
-  groups such as `-qf`, `-qM`, and `-vqD`.
+  before a Git subcommand other than `push`, `reset --hard`, and `clean`, such as `git -C <dir> checkout .`;
+  options before other subcommands, such as `npm --registry <url> publish`; wrappers and leading assignments, such
+  as `command`, `env`, `bash -c`, and `GIT_PAGER=cat`; `xargs` with commands other than `git branch` and `rm`;
+  other abbreviated long options; and other option groups such as `-qf`, `-qM`, and `-vqD`. Interpreters such as
+  `node`, `python`, and `npx` run any code. Other remote, cloud, container, and database commands run without
+  approval.
 - Keep permissions minimal. Add a rule only when it changes behavior; never restate a default or an inherited rule.
 - Read-only agents inherit the global shell policy. The planner and reviewer prompts forbid commands that change
   tracked files, Git state, or remote services. Reviewers and the planner can run existing tests and checks.
@@ -118,8 +143,9 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   `cli.json` exists. In the full-screen TUI, Tab cycles agents forward and Shift+Tab cycles them back, as in Kilo,
   while no autocomplete list, dialog, or form is open; those keep Tab. `mini` has no agent cycling. The V2 default
   binds `agent.cycle` to Shift+Tab and leaves `agent.cycle.reverse` unbound.
-  `session.thinking` shows model reasoning. `session.permissions` sets the default, `prompt`, because the `ask` rules
-  in `opencode.jsonc` depend on it: with `autoaccept`, the TUI approves each request once without a prompt, unless a
+  `session.thinking` shows model reasoning. `session.verbosity` `medium` shows more tool activity in the transcript
+  than the default, `low`. `session.permissions` sets the default, `prompt`, because the `ask` rules in
+  `opencode.jsonc` depend on it: with `autoaccept`, the TUI approves each request once without a prompt, unless a
   policy marks the request as required. `opencode --auto` still turns on auto-accept for one launch, and
   `opencode run` rejects requests from `ask` rules unless `--auto` is given.
   `themes/pink.json` uses the V1 theme format, which V2 still renders.
