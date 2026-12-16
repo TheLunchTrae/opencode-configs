@@ -28,14 +28,14 @@ test('native agents enforce configured edit permissions from JSON and frontmatte
     return { written, tools, offered: provider.toolOffered(), results: provider.results() };
   };
 
-  for (const agent of ['explore', 'planner', 'code-reviewer', 'security-reviewer']) {
+  for (const agent of ['plan', 'explore', 'planner', 'code-reviewer', 'security-reviewer']) {
     await t.test(`${agent} cannot edit source`, async () => {
       const outcome = await write(agent);
       assert.equal(outcome.written, false, `${agent} edited a source file`);
       assert.ok(outcome.tools.has('read'), `${agent} was offered no read tool: ${[...outcome.tools].join(', ')}`);
     });
   }
-  for (const agent of ['builder', 'general']) {
+  for (const agent of ['build', 'general']) {
     await t.test(`${agent} edits source`, async () => {
       const outcome = await write(agent);
       assert.ok(outcome.offered, `${agent} was not offered the write tool`);
@@ -44,7 +44,7 @@ test('native agents enforce configured edit permissions from JSON and frontmatte
   }
 });
 
-test('editing agents write in the OpenCode temporary folder without approval', { timeout: 300_000 }, async (t) => {
+test('agents write in the folders their rules allow without approval', { timeout: 300_000 }, async (t) => {
   const provider = await startMockProvider();
   t.after(() => provider.close());
   const fixture = await nativeFixture([], provider.baseURL, await repositoryPolicy());
@@ -70,7 +70,12 @@ test('editing agents write in the OpenCode temporary folder without approval', {
     return { written, results: provider.results().join('\n') };
   };
 
-  for (const agent of ['builder', 'general']) {
+  // Global rules come after the native plan guard, so the plan agent's own rules must allow its plan folder again.
+  await t.test('plan saves a plan file without approval', async () => {
+    const outcome = await write('plan', join(fixture.root, '.opencode', 'plan', 'fixture.md'));
+    assert.ok(outcome.written, `plan did not write the plan file: ${outcome.results}`);
+  });
+  for (const agent of ['build', 'general']) {
     await t.test(`${agent} writes in the temporary folder`, async () => {
       const outcome = await write(agent, join(temp, 'opencode', agent, 'script.js'));
       assert.ok(outcome.written, `${agent} did not write the file: ${outcome.results}`);

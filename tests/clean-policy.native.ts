@@ -57,7 +57,7 @@ test(
     t.after(() => fixture.dispose());
     await cp(join(repository, 'agents'), join(fixture.root, 'config', 'opencode', 'agents'), { recursive: true });
     // `--auto` approves rules that ask, as a user would; it never overrides a deny.
-    const result = await fixture.run('Run the fixture commands.', {}, ['--agent', 'builder']);
+    const result = await fixture.run('Run the fixture commands.', {}, ['--agent', 'build']);
     assert.equal(result.status, 0, `opencode run failed:\n${result.stderr}\n${result.stdout}`);
     assert.ok(provider.toolOffered(), 'Not every scripted shell call reached OpenCode');
     const results = provider.results();
@@ -94,7 +94,7 @@ test('native shell policy applies to shell calls from full Code Mode scripts', {
   });
   t.after(() => fixture.dispose());
   await cp(join(repository, 'agents'), join(fixture.root, 'config', 'opencode', 'agents'), { recursive: true });
-  const result = await fixture.run('Run the fixture commands.', {}, ['--agent', 'builder']);
+  const result = await fixture.run('Run the fixture commands.', {}, ['--agent', 'build']);
   assert.equal(result.status, 0, `opencode run failed:\n${result.stderr}\n${result.stdout}`);
   assert.ok(provider.toolOffered(), 'The script did not reach OpenCode');
   const [output = ''] = provider.results();
