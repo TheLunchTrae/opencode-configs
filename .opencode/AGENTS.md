@@ -94,6 +94,11 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   it. `summary` and `title` deny all tools. The other agents, including `compaction`, keep the native `execute` allow.
   Root `AGENTS.md` prefers the dedicated tools and permits Code Mode scripts, pipelines, and other scripts when
   single calls fit the work poorly. Keep its `Bun.write` rule when you edit that section.
+- `experimental.home_memory` gives sessions a shared `memory/`, `docs/`, and `scripts/` workspace in
+  `~/.local/share/opencode/files/`, and a daily maintenance session in the home directory that reads recent
+  conversations. It adds no permission rules, so the configuration allows that folder as an external directory.
+  Agent `edit` rules still decide who writes there. Maintenance can also add skills to the global `skills/` folder,
+  which is this repository when installed.
 - `cli.json` holds the terminal client settings, such as the theme. V2 ignores `tui.json` after `cli.json` exists.
   `themes/pink.json` uses the V1 theme format, which V2 still renders.
 

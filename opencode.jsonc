@@ -7,7 +7,8 @@
   "default_agent": "builder",
   "experimental": {
     "subagent_depth": 1,
-    "full_codemode": true
+    "full_codemode": true,
+    "home_memory": true
   },
   "references": {
     "agent-references": {
@@ -34,6 +35,7 @@
   "permissions": [
     { "action": "external_directory", "resource": "*", "effect": "ask" },
     { "action": "external_directory", "resource": "~/AppData/Local/Temp/opencode/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "~/.local/share/opencode/files/*", "effect": "allow" },
     { "action": "read", "resource": "secrets", "effect": "deny" },
     { "action": "read", "resource": "secrets/*", "effect": "deny" },
     { "action": "read", "resource": "*/secrets", "effect": "deny" },
