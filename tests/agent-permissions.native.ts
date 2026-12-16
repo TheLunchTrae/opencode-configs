@@ -32,9 +32,7 @@ test('native agents enforce configured edit permissions from JSON and frontmatte
     await t.test(`${agent} cannot edit source`, async () => {
       const outcome = await write(agent);
       assert.equal(outcome.written, false, `${agent} edited a source file`);
-      // A denied tool is not offered to the model. Other tools prove that the agent ran.
       assert.ok(outcome.tools.has('read'), `${agent} was offered no read tool: ${[...outcome.tools].join(', ')}`);
-      assert.equal(outcome.tools.has('write'), false, `${agent} was offered the write tool`);
     });
   }
   for (const agent of ['builder', 'general']) {

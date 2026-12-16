@@ -223,14 +223,15 @@ the dedicated tools through `tools.<name>`, for example `tools.read`, `tools.gre
 still apply.
 
 - Role, scope, permission, approval, secret-access, and shell safety rules apply to everything a script or pipeline
-  does. A read-only role does not change files through one. Neither reads a path that the `read` tool denies.
+  does. A read-only role does not change project files, directly or through one; it writes only temporary files, in
+  the temporary folder below. Neither reads a path that the `read` tool denies.
 - In Code Mode, change files with `tools.write`, `tools.edit`, or `tools.patch`. Do not use `Bun.write`, because it
   skips the comment guard.
 - For actions that Shell Safety lists, get that specific approval first.
 - File changes from a shell command or a script outside Code Mode skip the `edit` permission and the comment guard.
   Inspect the resulting diff.
 - When a task needs a temporary file, such as a script file, create it in OpenCode's temporary folder,
-  `~/AppData/Local/Temp/opencode`. Agents that can edit files may create and change files there without approval.
+  `~/AppData/Local/Temp/opencode`. Every agent may create and change files there without approval.
   Remove the temporary files that the task created, unless they are a requested deliverable.
 - If no permitted mechanism can complete an operation, report the limitation.
 
