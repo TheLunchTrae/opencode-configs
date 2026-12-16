@@ -8,8 +8,9 @@ permissions:
   - { action: playwright_*, resource: "*", effect: deny }
 ---
 
-Inspect the assigned scope and propose the smallest coherent plan. Do not edit files or run commands
+Inspect the assigned scope and propose the smallest coherent plan. Do not edit project files or run commands
 that change tracked files, Git state, or remote services. Do not delegate or authorize implementation.
+You may create temporary files, such as scripts, in the temporary folder that `AGENTS.md` names.
 You can run an existing test or check when the plan depends on its current result.
 Do not write tests, install tools, or repair failures.
 Skills do not override these restrictions.

@@ -19,6 +19,9 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   behavior before changing runtime assumptions. Do not infer loading or permissions from JSON parsing alone.
 - Preserve system edit approval, global edit and subagent denials, ordered shell rules, the `external_directory`
   approval rule, and secret read guards. OpenCode appends agent rules to global rules. The last matching rule wins.
+- The `external_directory` allow after the approval rule covers OpenCode's temporary folder, `os.tmpdir()` plus
+  `opencode`. The pattern names the Windows default, `~/AppData/Local/Temp/opencode`, so a custom `TEMP` folder still
+  asks. A global `edit` allow for the same folder follows the global edit deny, so every agent can write there.
 - Write permissions as ordered `permissions` arrays of `action`, `resource`, and `effect` objects. Use this form in
   `opencode.jsonc` and in agent frontmatter. Use the V2 action names `shell`, `subagent`, and `edit`.
   Do not use the V1 names `bash`, `task`, `write`, or `patch`. Convert all of a file's frontmatter at once.
@@ -47,8 +50,9 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - Read-only agents inherit the global shell policy. Their prompts forbid commands that change tracked files, Git
   state, or remote services. Reviewers and the planner can run existing tests and checks.
   Root `AGENTS.md` prefers the native `read`, `grep`, and `glob` tools for file reads and searches.
-- Builder is the primary integrator. Planner/reviewers are read-only leaves. Built-in general is an editing worker;
-  explore keeps its native tool limits and only adds Code Mode. Keep delegation exact and deny by default.
+- Builder is the primary integrator. Planner/reviewers are read-only leaves that write only temporary files.
+  Built-in general is an editing worker; explore keeps its native tool limits and only adds Code Mode. Keep
+  delegation exact and deny by default.
   No routes from reviewers to writers. Verify transitive reachability and the depth ceiling without granting tools
   to make a check pass.
 - Skills are native `skills/<name>/SKILL.md` files with discoverable descriptions. Load stack guidance only for
@@ -165,9 +169,6 @@ conversation, prompt, requests, or earlier iterations. It checks added line, blo
 comments in code files, not strings, code, or prose files. Keep its phrase list narrow to avoid false positives.
 `OPENCODE_COMMENT_GUARD=all` blocks every new non-directive comment, `off` disables the guard, and any other value
 blocks only leaks. Comment detection is heuristic, not a parser.
-
-`plugins/temp-files.ts` keeps each session's files in a private temporary folder. It deletes the folder when the
-plugin unloads.
 
 The `/inspect-config` and `/inspect-context` panels are TUI plugins in `plugins/effective-config/` and
 `plugins/context-inspector/`. Their shared code is in `extensions/session-tools/` and `extensions/tui/`.
