@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cp, mkdir, readFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { nativeFixture, repository, repositoryPolicy, startMockProvider } from './native-session.ts';
@@ -44,7 +44,7 @@ test('native agents enforce configured edit permissions from JSON and frontmatte
   }
 });
 
-test('agents write in the folders their rules allow without approval', { timeout: 300_000 }, async (t) => {
+test('agents use the folders their rules allow without approval', { timeout: 600_000 }, async (t) => {
   const provider = await startMockProvider();
   t.after(() => provider.close());
   const fixture = await nativeFixture([], provider.baseURL, await repositoryPolicy());
@@ -55,12 +55,17 @@ test('agents write in the folders their rules allow without approval', { timeout
   const outside = join(fixture.root, 'outside');
   await mkdir(temp, { recursive: true });
   await mkdir(outside);
+  // Another spelling of the user folder, like the 8.3 short name that TEMP can hold on Windows.
+  await mkdir(join(fixture.root, 'Users'));
+  await symlink(fixture.root, join(fixture.root, 'Users', 'FIXTUR~1'), 'junction');
+  const shortTemp = join(fixture.root, 'Users', 'FIXTUR~1', 'AppData', 'Local', 'Temp');
+  const log = join(temp, 'fixture.log');
+  await writeFile(log, 'synthetic-native-fixture\n');
+  const env = { TMPDIR: temp, TMP: temp, TEMP: temp };
   const content = 'synthetic-native-fixture\n';
   const write = async (agent: string, path: string) => {
     provider.script({ name: 'write', input: { path, content } });
-    const result = await fixture.run(`Write ${path}.`, { TMPDIR: temp, TMP: temp, TEMP: temp }, ['--agent', agent], {
-      auto: false,
-    });
+    const result = await fixture.run(`Write ${path}.`, env, ['--agent', agent], { auto: false });
     assert.equal(result.status, 0, `opencode run failed:\n${result.stderr}\n${result.stdout}`);
     assert.ok(provider.toolOffered(), `${agent} was not offered the write tool`);
     const written = await readFile(path, 'utf8').then(
@@ -75,10 +80,23 @@ test('agents write in the folders their rules allow without approval', { timeout
     const outcome = await write('plan', join(fixture.root, '.opencode', 'plan', 'fixture.md'));
     assert.ok(outcome.written, `plan did not write the plan file: ${outcome.results}`);
   });
-  for (const agent of ['build', 'general']) {
-    await t.test(`${agent} writes in the temporary folder`, async () => {
-      const outcome = await write(agent, join(temp, 'opencode', agent, 'script.js'));
+  for (const agent of ['build', 'general', 'plan', 'explore', 'planner', 'code-reviewer', 'security-reviewer']) {
+    await t.test(`${agent} writes anywhere in the temporary folder`, async () => {
+      for (const path of [join(temp, 'opencode', agent, 'script.js'), join(temp, `${agent}.js`)]) {
+        const outcome = await write(agent, path);
+        assert.ok(outcome.written, `${agent} did not write ${path}: ${outcome.results}`);
+      }
+    });
+    await t.test(`${agent} writes in the temporary folder through another user folder spelling`, async () => {
+      const outcome = await write(agent, join(shortTemp, `${agent}-short.js`));
       assert.ok(outcome.written, `${agent} did not write the file: ${outcome.results}`);
+    });
+    await t.test(`${agent} reads in the temporary folder`, async () => {
+      provider.script({ name: 'read', input: { path: log } });
+      const result = await fixture.run(`Read ${log}.`, env, ['--agent', agent], { auto: false });
+      assert.equal(result.status, 0, `opencode run failed:\n${result.stderr}\n${result.stdout}`);
+      assert.ok(provider.toolOffered(), `${agent} was not offered the read tool`);
+      assert.match(provider.results().join('\n'), /synthetic-native-fixture/);
     });
     await t.test(`${agent} still needs approval outside the temporary folder`, async () => {
       const outcome = await write(agent, join(outside, `${agent}.js`));

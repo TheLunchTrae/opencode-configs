@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cp } from 'node:fs/promises';
+import { cp, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { nativeFixture, repository, repositoryPolicy, startMockProvider } from './native-session.ts';
@@ -16,6 +16,9 @@ const cases: [string, boolean][] = [
   ['rm -r dist', true],
   ['gh pr create --title "Add soft delete" --body "Adds soft delete support"', true],
   ['git fetch -p', true],
+  ['rm -rf ~/AppData/Local/Temp/opencode/work', true],
+  ['rm -rf /tmp/opencode-work', true],
+  ['rm -rf "$TEMP/opencode/work"', true],
   ['rm -rf build', false],
   ['rm -fr build', false],
   ['echo done && rm -rf build', false],
@@ -46,6 +49,11 @@ const cases: [string, boolean][] = [
   ['npx @vscode/vsce publish', false],
   ['git reset origin/main --hard', false],
   ['kubectl delete pod fixture', false],
+  ['rm -rf ~/AppData/Local/Temp/opencode/work src', false],
+  ['rm -rf src ~/AppData/Local/Temp/opencode/work', false],
+  ['rm -rf /tmp/../home', false],
+  ['rm -rf /tmp/', false],
+  ['rm -rf "$TEMP"', false],
 ];
 
 test(
@@ -85,6 +93,10 @@ const approvalCases: [string, boolean][] = [
   ['git commit -m "Clean up imports and restore parser behavior"', true],
   ['git stash', true],
   ['gh pr checkout 12', true],
+  ['cd ~/AppData/Local/Temp && ls', true],
+  ['rm -rf ~/AppData/Local/Temp/opencode/work', true],
+  ['rm -f /tmp/opencode-script.js', true],
+  ['rm -r "$TMP/opencode/work"', true],
   ['git push', false],
   ['git checkout -- README.md', false],
   ['git stash drop', false],
@@ -92,6 +104,9 @@ const approvalCases: [string, boolean][] = [
   ['powershell -Command "Remove-Item -Recurse dist"', false],
   ['docker volume rm fixture', false],
   ['gh pr create --title "Add soft delete" --body "Adds soft delete support"', false],
+  ['rm -r /tmp/opencode-a /tmp/opencode-b', false],
+  ['rm -f ~/AppData/Local/Temp/opencode/script.js 2>/dev/null', false],
+  ['cd .. && ls', false],
 ];
 
 test('native shell policy runs everyday Git commands without approval', { timeout: 180_000 }, async (t) => {
@@ -106,6 +121,8 @@ test('native shell policy runs everyday Git commands without approval', { timeou
   const fixture = await nativeFixture([], provider.baseURL, { ...(await repositoryPolicy()), shell: '/bin/false' });
   t.after(() => fixture.dispose());
   await cp(join(repository, 'agents'), join(fixture.root, 'config', 'opencode', 'agents'), { recursive: true });
+  // The fixture home is the root, so this is where the repository rules expect the Windows temporary folder.
+  await mkdir(join(fixture.root, 'AppData', 'Local', 'Temp'), { recursive: true });
   // Without `--auto`, a non-interactive run rejects every rule that asks, so only commands that need no approval pass.
   const result = await fixture.run('Run the fixture commands.', {}, ['--agent', 'build'], { auto: false });
   assert.equal(result.status, 0, `opencode run failed:\n${result.stderr}\n${result.stdout}`);
