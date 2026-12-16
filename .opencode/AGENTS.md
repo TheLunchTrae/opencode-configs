@@ -123,7 +123,8 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   for removed roles.
 - Restart the server after editing prompts or native files. Existing sessions may retain model selections.
 - `/tools` is read-only. It lists the built-in, plugin, and MCP tools registered for the project.
-- Keep GitHub/Playwright MCP typed and disabled without credential interpolation. Do not inspect secrets for verification.
+- Keep the GitHub MCP typed and disabled without credential interpolation. Do not inspect secrets for verification.
+  The Playwright MCP is enabled, and its tools run without approval. The planner, reviewers, and native `plan` deny them.
 - Keep Code Mode on for every agent that uses tools. `experimental.full_codemode` moves the built-in tools into the
   Code Mode catalog, so the model no longer receives them as direct tools. Without the flag, scripts reach only plugin
   tools, MCP tools, and the tools in the `opencode` namespace, such as session rename. The flag is experimental, so

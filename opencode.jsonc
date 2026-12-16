@@ -27,8 +27,7 @@
       },
       "playwright": {
         "type": "local",
-        "command": ["npx", "@playwright/mcp@latest"],
-        "disabled": true
+        "command": ["npx", "@playwright/mcp@latest"]
       }
     }
   },
@@ -224,8 +223,7 @@
     { "action": "edit", "resource": "*", "effect": "deny" },
     { "action": "edit", "resource": "~/AppData/Local/Temp/opencode/*", "effect": "allow" },
     { "action": "subagent", "resource": "*", "effect": "deny" },
-    { "action": "github_*", "resource": "*", "effect": "ask" },
-    { "action": "playwright_*", "resource": "*", "effect": "ask" }
+    { "action": "github_*", "resource": "*", "effect": "ask" }
   ],
   "agents": {
     "plan": {
