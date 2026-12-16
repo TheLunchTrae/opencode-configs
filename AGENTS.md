@@ -224,7 +224,8 @@ still apply.
 
 - Role, scope, permission, approval, secret-access, and shell safety rules apply to everything a script or pipeline
   does. A read-only role does not change project files, directly or through one; it writes only temporary files, in
-  the temporary folder below. Neither reads a path that the `read` tool denies.
+  the temporary folder below. Neither reads a path that the `read` tool denies. The `plan` agent also writes plan
+  files in its plan folder when the user asks.
 - In Code Mode, change files with `tools.write`, `tools.edit`, or `tools.patch`. Do not use `Bun.write`, because it
   skips the comment guard.
 - For actions that Shell Safety lists, get that specific approval first.

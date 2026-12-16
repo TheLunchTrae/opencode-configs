@@ -50,16 +50,20 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   `GIT_PAGER=cat`; `xargs` with commands other than `git branch`; other abbreviated long options; and other option
   groups such as `-qf`, `-qM`, and `-vqD`.
 - Keep permissions minimal. Add a rule only when it changes behavior; never restate a default or an inherited rule.
-- Read-only agents inherit the global shell policy. Their prompts forbid commands that change tracked files, Git
-  state, or remote services. Reviewers and the planner can run existing tests and checks.
+- Read-only agents inherit the global shell policy. The planner and reviewer prompts forbid commands that change
+  tracked files, Git state, or remote services. Reviewers and the planner can run existing tests and checks.
+  Native `plan` has no authored prompt: its native text forbids file changes and implementation, and root
+  `AGENTS.md` authorization rules cover Git and remote actions. Like the planner and reviewers, it denies the GitHub
+  and Playwright MCP tools.
   Root `AGENTS.md` prefers the native `read`, `grep`, and `glob` tools for file reads and searches.
 - Native `build` is the default primary agent and the primary integrator. `agents/build.md` supplies its prompt,
   model, and permissions and merges into the native agent, which already allows `question`. `build` is OpenCode's
   default agent ID, and the app falls back to it by name. Do not set `default_agent` or add a replacement primary.
-- Native `plan` is the only other primary agent. The user selects it for large tasks. It discusses the plan in the
-  conversation and writes plan files only when asked, in `~/.opencode/plan/`. It has no handoff tool: the user
-  switches to `build`, which continues in the same session. Its native guard denies other edits. Global rules come
-  after that guard, so `agents.plan` allows the plan folder again for `edit` and `external_directory`.
+- Native `plan` is the only other selectable primary agent. The user selects it for large tasks. It discusses the
+  plan in the conversation and writes plan files only when asked, in `~/.opencode/plan/`. It has no handoff tool:
+  the user switches to `build`, which continues in the same session. Switching does not authorize implementation.
+  Its native guard denies other edits. Global rules come after that guard, so `agents.plan` allows `edit` in the
+  plan folder again. The global `external_directory` rule asks, so `agents.plan` also allows the plan folder there.
   It delegates only to `explore`.
 - Planner/reviewers are read-only leaves that write only temporary files.
   Built-in general is an editing worker; explore keeps its native tool limits and only adds Code Mode. Keep
