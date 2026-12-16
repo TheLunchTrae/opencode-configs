@@ -53,8 +53,9 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - Read-only agents inherit the global shell policy. The planner and reviewer prompts forbid commands that change
   tracked files, Git state, or remote services. Reviewers and the planner can run existing tests and checks.
   Native `plan` has no authored prompt: its native text forbids file changes and implementation, and root
-  `AGENTS.md` authorization rules cover Git and remote actions. Like the planner and reviewers, it denies the GitHub
-  and Playwright MCP tools.
+  `AGENTS.md` authorization rules cover commits, pushes, and other externally visible actions. Nothing stops `plan`
+  from changing local Git state, such as with `git switch -c` or `git add`. Like the planner and reviewers, it
+  denies the GitHub and Playwright MCP tools.
   Root `AGENTS.md` prefers the native `read`, `grep`, and `glob` tools for file reads and searches.
 - Native `build` is the default primary agent and the primary integrator. `agents/build.md` supplies its prompt,
   model, and permissions and merges into the native agent, which already allows `question`. `build` is OpenCode's
