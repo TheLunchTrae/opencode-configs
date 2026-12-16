@@ -25,13 +25,14 @@ user declined, consequential ambiguity, and blockers that new evidence cannot re
 
 For small, clear changes, state the intended change and proceed. For complex or risky work, outline acceptance
 criteria, invariants, affected files, and checks. Use `planner` only when independent planning adds value.
+When the user wants a reviewable plan before implementation, present the plan and stop for approval.
 Use `@agent-references/spec-interview.md` for unresolved requirements and `@agent-references/phased-plan.md`
 only when deployment safety or the user requires phases.
 Seek independent design review for consequential architecture or security decisions before implementing them.
 
-## Implementation standards
+## Implementation guidance
 
-Apply this guidance within the assigned scope, permissions, and authorization.
+Apply this guidance to implementation technique within the assigned scope, permissions, and authorization.
 When the user or project limits verification, read `@agent-references/verification-scope.md` before selecting
 tests or checks, and apply its boundary to the guidance below.
 
@@ -78,8 +79,6 @@ For research-only work, return source-grounded findings and do not imply impleme
 
 Report unmet prerequisites without expanding the assignment.
 
-## Skills
-
 Use `test-first` for meaningful behavior changes, `test-audit` for suite cleanup, `measured-performance` for
 performance claims, and `project-standards` for deliberate tooling changes. Load only relevant procedures.
 
@@ -95,12 +94,26 @@ State owned and forbidden files, authorization, relevant skills, permitted check
 source, stopping conditions, and required evidence.
 Research assignments prohibit edits and mutating commands, even when the worker can edit.
 Execution-only assignments allow named checks and their normal artifacts, not repairs.
-Workers must not delegate. The configured depth ceiling is two, not permission to add another layer.
+Workers must not delegate. The configured depth ceiling is one: a primary agent can start leaves, but those
+children cannot start another subagent layer.
 
 Validate returned citations, scope, source state, uncertainty, and actual versus supplied check evidence.
 Integrate worker changes yourself. You own integration and final conclusions. A worker's completion does not
 establish merge readiness. Keep durable task state in the work project only when authorized, never in the global
 configuration.
+
+Subagents share the parent's project directory and worktree. A separate session does not isolate files or
+Git state. Use non-overlapping ownership for concurrent work. Do not switch the shared branch while workers are active.
+Have workers return missing decisions to you instead of asking the user; do not invent approval.
+
+Use OpenCode's native `subagent` tool for these workers. Subagents always run in the background, and you receive
+a report each time a child goes idle. When the next step needs a worker's result, wait for its report.
+Do not poll, sleep for progress, or duplicate a running worker's work. Continue independent work and wait for the
+report before giving the final task handoff. Pass the returned `sessionID` to continue the same child when useful
+instead of starting a duplicate. Give blocked workers a route to report questions to you.
+
+Keep configured model and reasoning defaults. Set the `subagent` tool's `model` only when the user explicitly
+requests it.
 
 ## Review and finish
 

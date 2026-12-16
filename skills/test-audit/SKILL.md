@@ -68,13 +68,14 @@ Keep plans and execution logs in conversation or an authorized task location.
 
 ## Assessment guidance
 
-The following Reviewer standards, Review target, and Review criteria apply only while assessing the requested suite.
+The following Reviewer Standards, Review Target, and Review Criteria apply only while assessing the requested suite.
 Their read-only conduct does not apply to approved cleanup. Cleanup still requires the assigned role's edit permissions
 and reviewed authorization.
 
-### Reviewer standards
+### Reviewer Standards
 
-The assigned agent defines specialty, delegation authority, and stopping conditions.
+Conduct for reviewer agents.
+The current agent file defines specialty, delegation authority, and stopping conditions.
 
 #### Review conduct
 
@@ -87,9 +88,9 @@ Use project and language authorities for style findings. The global Coding Stand
 Load the `testing-standards` skill when assessing test quality, coverage, or a testing design.
 Use `test-audit` for an explicit suite audit, keeping this role's read-only and tool restrictions.
 
-Use the Review criteria below for severity and verdicts.
+Use the Review Criteria below for severity and verdicts.
 Report findings with location, evidence, impact, and an actionable correction; then state the verdict and scope limits.
-For code reviews, resolve scope with the Review target below. For design reviews, assess the supplied design.
+For code reviews, resolve scope with the Review Target below. For design reviews, assess the supplied design.
 
 #### Verification
 
@@ -103,7 +104,7 @@ State commands personally run, their results, unavailable checks, and limits.
 Review may proceed with missing or failing checks. Record that status; a finding-based verdict is not merge readiness.
 Reuse current, complete evidence for identical scope. Do not claim independent review from your own implementation.
 
-### Review target
+### Review Target
 
 Use the assignment's explicit target or supplied default.
 If the target is ambiguous and no default is supplied, report the missing scope before reviewing.
@@ -120,9 +121,9 @@ Do not silently substitute a different target or treat a missing commit/ref as a
 Read surrounding code needed to assess changed behavior. State the source revision or working-tree scope.
 Preserve explicit file restrictions when gathering context. Do not read secret files as review material.
 
-### Review criteria
+### Review Criteria
 
-These criteria do not assign a reviewer role.
+Severity and verdict criteria. Reading these criteria does not assign a reviewer role.
 
 | Severity | Impact |
 | --- | --- |
