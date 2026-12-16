@@ -118,6 +118,10 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   `cli.json` exists. In the full-screen TUI, Tab cycles agents forward and Shift+Tab cycles them back, as in Kilo,
   while no autocomplete list, dialog, or form is open; those keep Tab. `mini` has no agent cycling. The V2 default
   binds `agent.cycle` to Shift+Tab and leaves `agent.cycle.reverse` unbound.
+  `session.thinking` shows model reasoning. `session.permissions` sets the default, `prompt`, because the `ask` rules
+  in `opencode.jsonc` depend on it: with `autoaccept`, the TUI approves each request once without a prompt, unless a
+  policy marks the request as required. `opencode --auto` still turns on auto-accept for one launch, and
+  `opencode run` rejects requests from `ask` rules unless `--auto` is given.
   `themes/pink.json` uses the V1 theme format, which V2 still renders.
 
 ## Plugin tooling

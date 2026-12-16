@@ -6,5 +6,9 @@
   "keybinds": {
     "agent.cycle": "tab",
     "agent.cycle.reverse": "shift+tab"
+  },
+  "session": {
+    "thinking": "show",
+    "permissions": "prompt"
   }
 }
