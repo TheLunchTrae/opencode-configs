@@ -154,7 +154,12 @@ export interface NativeFixture {
   readonly project: string;
   readonly scratch: string;
   readonly env: NodeJS.ProcessEnv;
-  run(prompt: string, extraEnv?: NodeJS.ProcessEnv, extraArgs?: readonly string[]): Promise<NativeRun>;
+  run(
+    prompt: string,
+    extraEnv?: NodeJS.ProcessEnv,
+    extraArgs?: readonly string[],
+    options?: { readonly auto?: boolean },
+  ): Promise<NativeRun>;
 }
 
 /**
@@ -212,11 +217,27 @@ export const nativeFixture = async (
     TMP: scratch,
     TEMP: scratch,
   };
-  const run = (prompt: string, extraEnv: NodeJS.ProcessEnv = {}, extraArgs: readonly string[] = []) =>
+  // `--auto` approves rules that ask. Without it, a non-interactive run rejects them, so only allow rules pass.
+  const run = (
+    prompt: string,
+    extraEnv: NodeJS.ProcessEnv = {},
+    extraArgs: readonly string[] = [],
+    { auto = true }: { readonly auto?: boolean } = {},
+  ) =>
     new Promise<NativeRun>((resolve, reject) => {
       const child = spawn(
         binary,
-        ['run', '--standalone', '--format', 'json', '--auto', '--model', 'mock/fixture', ...extraArgs, prompt],
+        [
+          'run',
+          '--standalone',
+          '--format',
+          'json',
+          ...(auto ? ['--auto'] : []),
+          '--model',
+          'mock/fixture',
+          ...extraArgs,
+          prompt,
+        ],
         { cwd: project, env: { ...env, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'] },
       );
       let stdout = '';

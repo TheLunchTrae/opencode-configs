@@ -19,6 +19,9 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   behavior before changing runtime assumptions. Do not infer loading or permissions from JSON parsing alone.
 - Preserve system edit approval, global edit and subagent denials, ordered shell rules, the `external_directory`
   approval rule, and secret read guards. OpenCode appends agent rules to global rules. The last matching rule wins.
+- The `external_directory` allow after the approval rule covers OpenCode's temporary folder, `os.tmpdir()` plus
+  `opencode`. The pattern names the Windows default, `~/AppData/Local/Temp/opencode`, so a custom `TEMP` folder still
+  asks. Edit rules still decide which agents can write there.
 - Write permissions as ordered `permissions` arrays of `action`, `resource`, and `effect` objects. Use this form in
   `opencode.jsonc` and in agent frontmatter. Use the V2 action names `shell`, `subagent`, and `edit`.
   Do not use the V1 names `bash`, `task`, `write`, or `patch`. Convert all of a file's frontmatter at once.
