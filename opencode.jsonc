@@ -8,7 +8,8 @@
   "experimental": {
     "subagent_depth": 1,
     "full_codemode": true,
-    "home_memory": true
+    "home_memory": true,
+    "codemode_agents": true
   },
   "references": {
     "agent-references": {
