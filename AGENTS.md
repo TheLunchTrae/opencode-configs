@@ -154,13 +154,14 @@ requirements.
 
 Most shell commands run without approval. The configuration blocks some destructive commands, including rarely needed
 Git and GitHub deletes and package publishing. It asks before `git push`, GitHub changes, `sudo`, branch deletion,
-`rm` with options, commands that discard uncommitted work, and other deletes an agent might need.
+`rm` with options, PowerShell and `cmd`, commands that discard uncommitted work, database and container volume drops,
+and other deletes an agent might need.
 Do not run the following kinds of commands without the user's specific approval.
 When a step needs one, give the user the exact command and its effect, and wait. The user runs any command the
 configuration blocks.
 
 - Commands that delete files or directories, other than files the task created inside the worktree. This includes
-  `rm -r`, `git clean`, `find -delete`, and `xargs rm`.
+  `rm -r`, `git clean`, `find -delete`, `xargs rm`, `rimraf`, and PowerShell `Remove-Item`.
 - Commands that discard uncommitted work, such as `git reset --hard`, `git checkout` or `git restore` on worktree
   paths, `git stash drop`, `git stash clear`, and forced branch switches. Use `git switch` to change branches,
   because a `git checkout` argument can also name a path.

@@ -41,6 +41,8 @@ const cases: [string, boolean][] = [
   ['cargo publish', false],
   ['cargo yank --version 1.0.0', false],
   ['python3 -m twine upload dist/fixture.tar.gz', false],
+  ['twine upload dist/fixture.tar.gz', false],
+  ['git reset origin/main --hard', false],
   ['kubectl delete pod fixture', false],
 ];
 
@@ -72,6 +74,47 @@ test(
     }
   },
 );
+
+const approvalCases: [string, boolean][] = [
+  ['git switch main', true],
+  ['git checkout main', true],
+  ['git checkout -b topic', true],
+  ['git worktree add -b topic ../topic', true],
+  ['git commit -m "Clean up imports and restore parser behavior"', true],
+  ['git stash', true],
+  ['gh pr checkout 12', true],
+  ['git push', false],
+  ['git checkout -- README.md', false],
+  ['git stash drop', false],
+  ['rm -r dist', false],
+  ['powershell -Command "Remove-Item -Recurse dist"', false],
+  ['docker volume rm fixture', false],
+  ['gh pr create --title "Add soft delete" --body "Adds soft delete support"', false],
+];
+
+test('native shell policy runs everyday Git commands without approval', { timeout: 180_000 }, async (t) => {
+  if (process.platform !== 'linux') {
+    t.skip('The inert /bin/false shell fixture requires Linux.');
+    return;
+  }
+  const provider = await startMockProvider(
+    ...approvalCases.map(([command]) => ({ name: 'shell', input: { command, description: command } })),
+  );
+  t.after(() => provider.close());
+  const fixture = await nativeFixture([], provider.baseURL, { ...(await repositoryPolicy()), shell: '/bin/false' });
+  t.after(() => fixture.dispose());
+  await cp(join(repository, 'agents'), join(fixture.root, 'config', 'opencode', 'agents'), { recursive: true });
+  // Without `--auto`, a non-interactive run rejects every rule that asks, so only commands that need no approval pass.
+  const result = await fixture.run('Run the fixture commands.', {}, ['--agent', 'build'], { auto: false });
+  assert.equal(result.status, 0, `opencode run failed:\n${result.stderr}\n${result.stdout}`);
+  assert.ok(provider.toolOffered(), 'Not every scripted shell call reached OpenCode');
+  const results = provider.results();
+  assert.equal(results.length, approvalCases.length, results.join('\n---\n'));
+  for (const [index, [command, runsWithoutApproval]] of approvalCases.entries()) {
+    const rejected = (results[index] ?? '').includes('permission.rejected');
+    assert.equal(rejected, !runsWithoutApproval, `${command}: ${results[index]}`);
+  }
+});
 
 test('native shell policy applies to shell calls from full Code Mode scripts', { timeout: 180_000 }, async (t) => {
   if (process.platform !== 'linux') {
