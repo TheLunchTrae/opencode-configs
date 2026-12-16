@@ -30,6 +30,9 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - Global shell policy relies on OpenCode's default `allow`. It blocks some destructive commands and asks before
   `git commit`, `git push`, `git stash`, `git checkout`, and `sudo`. Root `AGENTS.md` Shell Safety lists the commands
   agents must not run. Agents run project scripts through the shell, so `shell.env` scrubbing covers them.
+- Package publishing is denied: `npm publish` and `npm unpublish` with their `npm pu` and `npm unp` abbreviations,
+  `pnpm publish`, `bun publish`, `cargo publish`, `cargo yank`, and `twine upload` through `python -m` and
+  `python3 -m`.
 - Git and GitHub deletes that agents rarely need are denied, and those they might need ask. OpenCode matches shell
   rules case-sensitively, so `-d` and `-D` need separate rules.
   Ask: `git branch` options that delete, force, or overwrite a branch (`-d`, `-D`, one letter before either,
@@ -52,9 +55,9 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   Root `AGENTS.md` prefers the native `read`, `grep`, and `glob` tools for file reads and searches.
 - Builder is the primary integrator. Planner/reviewers are read-only leaves that write only temporary files.
   Built-in general is an editing worker; explore keeps its native tool limits and only adds Code Mode. Keep
-  delegation exact and deny by default.
-  No routes from reviewers to writers. Verify transitive reachability and the depth ceiling without granting tools
-  to make a check pass.
+  delegation exact and deny by default. No routes from reviewers to writers. Keep `experimental.subagent_depth` at
+  one so a primary agent can start workers but workers cannot start another subagent layer. V2 ignores a top-level
+  `subagent_depth`. Verify transitive reachability and the depth ceiling without granting tools to make a check pass.
 - Skills are native `skills/<name>/SKILL.md` files with discoverable descriptions. Load stack guidance only for
   relevant work. Do not recreate language personas, automatic stage fan-out, or universal response envelopes.
 - Conditional references remain under the hidden `agent-references` reference in `references/agent/`.
@@ -65,7 +68,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   Verify moved-file consumers during migrations; hidden visibility grants no permission.
 - Agents and skills hold their own copies of shared guidance. When you change a copied section, change every copy.
   The copies differ only in heading levels and in the sentences that state their scope.
-  - Implementation standards: `agents/builder.md` and `skills/verification-tests/SKILL.md`.
+  - Implementation guidance: `agents/builder.md` and `skills/verification-tests/SKILL.md`.
   - Reviewer standards, review target, and review criteria: `agents/code-reviewer.md`,
     `agents/security-reviewer.md`, and `skills/test-audit/SKILL.md`.
 - Keep required references and guidance with standalone skills. Skills cannot override role or authorization limits.
@@ -83,7 +86,6 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - Restart the server after editing prompts or native files. Existing sessions may retain model selections.
 - `/tools` is read-only. It lists the built-in, plugin, and MCP tools registered for the project.
 - Keep GitHub/Playwright MCP typed and disabled without credential interpolation. Do not inspect secrets for verification.
-  Set the delegation depth ceiling with `experimental.subagent_depth`. V2 ignores a top-level `subagent_depth`.
 - Keep Code Mode on for every agent that uses tools. `experimental.full_codemode` moves the built-in tools into the
   Code Mode catalog, so the model no longer receives them as direct tools. Without the flag, scripts reach only plugin
   tools, MCP tools, and the tools in the `opencode` namespace, such as session rename. The flag is experimental, so
@@ -92,6 +94,11 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   it. `summary` and `title` deny all tools. The other agents, including `compaction`, keep the native `execute` allow.
   Root `AGENTS.md` prefers the dedicated tools and permits Code Mode scripts, pipelines, and other scripts when
   single calls fit the work poorly. Keep its `Bun.write` rule when you edit that section.
+- `experimental.home_memory` gives sessions a shared `memory/`, `docs/`, and `scripts/` workspace in
+  `~/.local/share/opencode/files/`, and a daily maintenance session in the home directory that reads recent
+  conversations. It adds no permission rules, so the configuration allows that folder as an external directory.
+  Agent `edit` rules still decide who writes there. Maintenance can also add skills to the global `skills/` folder,
+  which is this repository when installed.
 - `cli.json` holds the terminal client settings, such as the theme. V2 ignores `tui.json` after `cli.json` exists.
   `themes/pink.json` uses the V1 theme format, which V2 still renders.
 
@@ -149,7 +156,8 @@ at that check. comment-guard has no such hook, so `Bun.write` skips it. Scripts 
 Shell token checks are heuristic; expansion, aliases, symlinks, and parent-directory searches limit protection.
 Shell words split at whitespace and control operators, and the text after the first few and the last `:` or `=` is
 also checked, so Git `rev:path` reads such as `git show HEAD:.env` are denied. Keep that bound; checking every suffix
-of a long word takes quadratic time. Blob ids, globs, brace expansion, and archives still bypass the check.
+of a long word takes quadratic time. Blob ids, globs, brace expansion, archives, and paths inside interpreter code
+such as `python3 -c "open('.env')"` or `node -e` still bypass the check.
 `plugins/scrub-secrets.ts` removes secret variables from agent shell commands through the shell `create.before` hook.
 No test shows that V2 runs this hook for terminal panels. It redacts completed tool results and failed tool errors,
 including the message of the original error cause. A class instance that holds a secret becomes a plain copy of its

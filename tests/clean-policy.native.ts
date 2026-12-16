@@ -33,6 +33,10 @@ const cases: [string, boolean][] = [
   ['npm publish', false],
   ['pnpm publish', false],
   ['npm unpublish fixture@1.0.0', false],
+  ['bun publish', false],
+  ['cargo publish', false],
+  ['cargo yank --version 1.0.0', false],
+  ['python3 -m twine upload dist/fixture.tar.gz', false],
   ['kubectl delete pod fixture', false],
 ];
 
