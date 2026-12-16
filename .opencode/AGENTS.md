@@ -24,21 +24,25 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   Do not use the V1 names `bash`, `task`, `write`, or `patch`. Convert all of a file's frontmatter at once.
 - V2 does not send agent `request.body` values, such as V1 `options.reasoningEffort`, to the model.
   Set reasoning effort with a model variant.
-- Global shell policy relies on OpenCode's default `allow`. It blocks a few whole commands and asks before
+- Global shell policy relies on OpenCode's default `allow`. It blocks some destructive commands and asks before
   `git commit`, `git push`, `git stash`, `git checkout`, and `sudo`. Root `AGENTS.md` Shell Safety lists the commands
   agents must not run. Agents run project scripts through the shell, so `shell.env` scrubbing covers them.
 - Git and GitHub deletes that agents rarely need are denied, and those they might need ask. OpenCode matches shell
-  rules with case, so `-d` and `-D` are different options.
+  rules case-sensitively, so `-d` and `-D` need separate rules.
   Ask: `git branch` options that delete, force, or overwrite a branch (`-d`, `-D`, one letter before either,
-  `--delete`, `-f`, `--forc` and `--force`, `-M`, and `-C`), `git reflog write`, `git update-ref`, plain
-  `git worktree remove`, `gh cache delete`, `gh pr close --delete-branch`, and `gh api` DELETE requests.
+  `--delete`, `-f`, `--forc` and `--force`, `-M`, and `-C`), `git branch` run through `xargs`, `git tag` with `-d`
+  after the tag name or an abbreviated `--delete`, `git reflog write`, `git update-ref`, plain `git worktree remove`,
+  `gh cache delete`, `gh pr close` with `-d` or `--delete-branch`, and `gh api` DELETE requests in any of the
+  `DELETE`, `delete`, or `Delete` spellings.
   Deny: reflog `delete`, `drop`, and `expire`, `git stash clear`, tag deletion, `git remote remove`, forced worktree
   removal, mirror and prune pushes, `git prune`, `git gc --prune`, `git fetch --prune-tags` with its `--prune-`
   abbreviation and `-P`, and `gh` deletes of codespaces, gists, SSH and GPG keys, issues, labels, projects and their
   items and fields, repository autolinks, releases, release assets, deploy keys, workflow runs, secrets, and
-  variables.
+  variables, including the `gh secret remove` and `gh variable remove` aliases.
   Rules match the command as written. Branch and reflog rules have `git --no-pager` twins. Not matched: options
-  before the subcommand, such as `git -C <dir>`, and other option groups such as `-qf`, `-qM`, and `-vqD`.
+  before the subcommand, such as `git -C <dir>`; wrappers and leading assignments, such as `command`, `env`, and
+  `GIT_PAGER=cat`; `xargs` with commands other than `git branch`; other abbreviated long options; and other option
+  groups such as `-qf`, `-qM`, and `-vqD`.
 - Keep permissions minimal. Add a rule only when it changes behavior; never restate a default or an inherited rule.
 - Read-only agents inherit the global shell policy. Their prompts forbid commands that change tracked files, Git
   state, or remote services. Reviewers and the planner can run existing tests and checks.
