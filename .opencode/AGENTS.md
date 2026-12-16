@@ -151,9 +151,6 @@ comments in code files, not strings, code, or prose files. Keep its phrase list 
 `OPENCODE_COMMENT_GUARD=all` blocks every new non-directive comment, `off` disables the guard, and any other value
 blocks only leaks. Comment detection is heuristic, not a parser.
 
-`plugins/temp-files.ts` keeps each session's files in a private temporary folder. It deletes the folder when the
-plugin unloads.
-
 The `/inspect-config` and `/inspect-context` panels are TUI plugins in `plugins/effective-config/` and
 `plugins/context-inspector/`. Their shared code is in `extensions/session-tools/` and `extensions/tui/`.
 Keep config/context views read-only and preserve evidence limits. Leave existing bookmark data untouched.
