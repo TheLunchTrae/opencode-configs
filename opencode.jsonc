@@ -106,6 +106,7 @@
     { "action": "shell", "resource": "sudo *", "effect": "ask" },
     { "action": "shell", "resource": "*Remove-Item*", "effect": "ask" },
     { "action": "shell", "resource": "cmd* /s*", "effect": "ask" },
+    { "action": "shell", "resource": "cmd* //s*", "effect": "ask" },
     { "action": "shell", "resource": "rimraf *", "effect": "ask" },
     { "action": "shell", "resource": "bunx *rimraf*", "effect": "ask" },
     { "action": "shell", "resource": "npx *rimraf*", "effect": "ask" },

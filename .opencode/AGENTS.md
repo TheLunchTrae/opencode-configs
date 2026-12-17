@@ -49,15 +49,14 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   `pnpm publish`, `bun publish`, `yarn publish`, `yarn npm publish`, `cargo publish`, `cargo yank`, `dotnet nuget push`,
   `dotnet nuget delete`, `twine upload`, also through `python -m` and `python3 -m`, `uv publish`, `poetry publish`,
   `hatch publish`, `gem push`, `deno publish`, and `vsce publish`, also through `npx`, `pnpm`, `yarn`, and `bunx`.
-- Remote, account, and global configuration changes ask: `git push`, Git global options before `push` such as
-  `git -C <dir> push`, `gh` commands other than the allowed ones, `docker push`, and `terraform apply` and `destroy`.
-  The push rule for global options
-  also asks for `git -C <dir> stash push`. `gh pr create` and `gh repo sync` can push, so `gh` writes ask like
-  `git push`. The allowed `gh` commands are `--version` and `version`; `auth status`; `issue list`, `status`, and
-  `view`; `label list`; `pr checkout`, `checks`, `diff`, `list`, `status`, and `view`; `release download`, `list`, and
-  `view`; `repo clone` and `view`; `run download`, `list`, `view`, and `watch`; `search`; `workflow list` and `view`;
-  and `api`. `gh auth status` asks again with `-t` or `--show-token`. `gh api` asks again for `-X`, `--method`, `-f`,
-  `-F`, and `--input`. The `-f` rule also matches `--field`, `--raw-field`, and `-f` inside a path such as
+- Remote changes ask: `git push`, Git global options before `push` such as `git -C <dir> push`, `gh` commands other than
+  the allowed ones, `docker push`, and `terraform apply` and `destroy`. The push rule for global options also asks for
+  `git -C <dir> stash push`. `gh pr create` and `gh repo sync` can push, so `gh` writes ask like `git push`. The allowed
+  `gh` commands are `--version` and `version`; `auth status`; `issue list`, `status`, and `view`; `label list`;
+  `pr checkout`, `checks`, `diff`, `list`, `status`, and `view`; `release download`, `list`, and `view`; `repo clone`
+  and `view`; `run download`, `list`, `view`, and `watch`; `search`; `workflow list` and `view`; and `api`.
+  `gh auth status` asks again with `-t` or `--show-token`. `gh api` asks again for `-X`, `--method`, `-f`, `-F`, and
+  `--input`. The `-f` rule also matches `--field`, `--raw-field`, and `-f` inside a path such as
   `contents/my-feature.md`. A `-X GET` read and a GraphQL query with `-f` also ask.
 - Local Git work runs without approval: commits, amends, rebases, merges, stashes, branch and tag changes, and
   worktrees. These Git rules ask because they discard uncommitted work: `git checkout` with `--`, with an argument that
@@ -77,8 +76,8 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   position, and for `$` or backtick expansions; `rm -rf` and `rm -fr` are denied. `find` asks for `-delete` and for
   `-exec` or `-execdir` that runs `rm`, `xargs` asks before it runs `rm`, and `sudo` asks. The `-exec` rule also asks
   for other text that contains `rm `, such as `-exec grep "form "`. `rm` with a path outside the project, such as
-  `rm ../other/file.txt`, runs without approval. Commands that contain `Remove-Item`, and `cmd` with a ` /s` option,
-  such as `rd /s` and `del /s`, ask, because they delete recursively without `rm`. Other PowerShell and `cmd`
+  `rm ../other/file.txt`, runs without approval. Commands that contain `Remove-Item`, and `cmd` with a ` /s` or ` //s`
+  option, such as `rd /s` and `del /s`, ask, because they delete recursively without `rm`. Other PowerShell and `cmd`
   commands run without approval. `rimraf` asks, also through `npx`, `pnpm dlx`, and `bunx`. On Linux, other
   capitalizations, such as `remove-item`, are not matched.
 - Temporary-folder deletes: `rm` with options runs without approval when one option word is followed by one path that
