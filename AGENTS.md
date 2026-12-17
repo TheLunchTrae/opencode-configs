@@ -152,8 +152,8 @@ requirements.
 
 ## Shell Safety
 
-Most shell commands run without approval. The configuration blocks some destructive commands, including rarely needed
-Git and GitHub deletes and package publishing. It asks before `git push`, GitHub changes, `sudo`, branch deletion,
+Most shell commands run without approval. The configuration blocks some destructive commands, including hard resets,
+`git clean`, pull request merges, and package publishing. It asks before `git push`, GitHub changes, `sudo`, branch deletion,
 `rm` with options outside the temporary folder, PowerShell and `cmd`, commands that discard uncommitted work,
 database and container volume drops, and other deletes an agent might need.
 Do not run the following kinds of commands without the user's specific approval.
