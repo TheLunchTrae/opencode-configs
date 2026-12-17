@@ -35,15 +35,16 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   Do not use the V1 names `bash`, `task`, `write`, or `patch`. Convert all of a file's frontmatter at once.
 - V2 does not send agent `request.body` values, such as V1 `options.reasoningEffort`, to the model.
   Set reasoning effort with a model variant.
-- Global shell policy relies on OpenCode's default `allow`. Rules ask or deny for commands that agents are likely to
-  run during normal work and that cannot be undone, such as recursive deletes and discarded uncommitted work, or that
-  change remote services or registries, or need elevated rights. The last match wins. Add an allow only to narrow an
-  earlier ask. Commands that Git or the user can undo run without approval, such as branch and tag deletion, which
-  the reflog or a fetch restores. Do not add rules for commands that agents run only when the user asks, such as
-  history rewrites, reflog expiry, or account logins, or for obfuscated forms that agents do not write.
-  Root `AGENTS.md` Shell Safety lists the commands agents must not run, and its authorization rules cover commits,
-  pushes, and other externally visible actions. Agents run project scripts through the shell, so `shell.env`
-  scrubbing covers them.
+- Global shell policy relies on OpenCode's default `allow`. Rules ask or deny for commands that agents are likely to run
+  during normal work and that cannot be undone, such as recursive deletes and discarded uncommitted work, or that change
+  remote services or registries, or need elevated rights. The last match wins. The shell rules match the `kilo-configs`
+  `bash` rules after its leading `"*": "allow"` one for one and in the same order; change both together. Add an allow
+  only to narrow an earlier ask. Commands that Git or the user can undo run without approval, such as branch and tag
+  deletion, which the reflog or a fetch restores. Do not add rules for commands that agents run only when the user asks,
+  such as history rewrites, reflog expiry, or account logins, or for obfuscated forms that agents do not write. Root
+  `AGENTS.md` Shell Safety lists the commands agents must not run, and its authorization rules cover commits, pushes,
+  and other externally visible actions. Agents run project scripts through the shell, so `shell.env` scrubbing covers
+  them.
 - Package publishing is denied: `npm publish` and `npm unpublish` with their `npm pu` and `npm unp` abbreviations,
   `pnpm publish`, `bun publish`, `yarn publish`, `yarn npm publish`, `cargo publish`, `cargo yank`, `dotnet nuget push`,
   `dotnet nuget delete`, `twine upload`, also through `python -m` and `python3 -m`, `uv publish`, `poetry publish`,
