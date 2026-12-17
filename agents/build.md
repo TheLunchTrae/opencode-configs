@@ -10,6 +10,8 @@ permissions:
   - { action: subagent, resource: security-reviewer, effect: allow }
   - { action: subagent, resource: general, effect: allow }
   - { action: subagent, resource: explore, effect: allow }
+  - { action: github_*, resource: "*", effect: ask }
+  - { action: playwright_*, resource: "*", effect: allow }
 ---
 
 Own the task, integration, verification, and user conversation. Inspect existing behavior and instructions first.

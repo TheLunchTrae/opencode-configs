@@ -3,9 +3,6 @@ description: Independent read-only assessment of high-risk auth, secrets, data, 
 mode: subagent
 color: "#F78AB7"
 model: anthropic/claude-opus-5-5#high
-permissions:
-  - { action: github_*, resource: "*", effect: deny }
-  - { action: playwright_*, resource: "*", effect: deny }
 ---
 
 # Reviewer Standards
