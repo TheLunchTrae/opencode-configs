@@ -105,3 +105,51 @@ test('agents use the folders their rules allow without approval', { timeout: 600
     });
   }
 });
+
+test('only build reaches the MCP tools', { timeout: 300_000 }, async (t) => {
+  const provider = await startMockProvider();
+  t.after(() => provider.close());
+  // Local stand-ins replace the configured servers, so the test starts no browser and reaches no remote service.
+  const server = (tool: string) => ({
+    type: 'local',
+    command: [process.execPath, join(repository, 'tests', 'mcp-server.native.mjs'), tool],
+  });
+  const fixture = await nativeFixture([], provider.baseURL, {
+    ...(await repositoryPolicy()),
+    mcp: { servers: { playwright: server('browser_navigate'), github: server('get_me') } },
+  });
+  t.after(() => fixture.dispose());
+  await cp(join(repository, 'agents'), join(fixture.root, 'config', 'opencode', 'agents'), { recursive: true });
+  const playwright = 'playwright_browser_navigate';
+  const github = 'github_get_me';
+  const call = async (agent: string, name: string) => {
+    provider.script({ name, input: {} });
+    const result = await fixture.run(`Call ${name}.`, {}, ['--agent', agent], { auto: false });
+    assert.equal(result.status, 0, `opencode run failed:\n${result.stderr}\n${result.stdout}`);
+    const tools = new Set(
+      provider.requests.flatMap((request) => request.tools?.map((tool) => tool.function?.name ?? '') ?? []),
+    );
+    return { tools, offered: provider.toolOffered(), results: provider.results().join('\n') };
+  };
+
+  await t.test('build runs Playwright tools without approval', async () => {
+    const outcome = await call('build', playwright);
+    assert.ok(outcome.offered, `build was not offered ${playwright}: ${[...outcome.tools].join(', ')}`);
+    assert.match(outcome.results, /synthetic-mcp-result browser_navigate/);
+  });
+  await t.test('build needs approval for GitHub tools', async () => {
+    const outcome = await call('build', github);
+    assert.ok(outcome.offered, `build was not offered ${github}: ${[...outcome.tools].join(', ')}`);
+    assert.doesNotMatch(outcome.results, /synthetic-mcp-result/);
+    assert.match(outcome.results, /permission\.rejected/);
+  });
+  for (const agent of ['general', 'plan', 'explore', 'planner', 'code-reviewer', 'security-reviewer']) {
+    await t.test(`${agent} is not offered MCP tools`, async () => {
+      const outcome = await call(agent, playwright);
+      assert.ok(outcome.tools.has('read'), `${agent} was offered no read tool: ${[...outcome.tools].join(', ')}`);
+      for (const name of [playwright, github]) {
+        assert.equal(outcome.tools.has(name), false, `${agent} was offered ${name}`);
+      }
+    });
+  }
+});

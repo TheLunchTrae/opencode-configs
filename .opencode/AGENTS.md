@@ -17,8 +17,9 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   Write agent models as `provider/model#variant`; the variant sets the reasoning effort.
 - Preserve provider/model choices unless explicitly requested. Inspect installed dependencies and current native
   behavior before changing runtime assumptions. Do not infer loading or permissions from JSON parsing alone.
-- Preserve system edit approval, global edit and subagent denials, ordered shell rules, the `external_directory`
-  approval rule, and secret read guards. OpenCode appends agent rules to global rules. The last matching rule wins.
+- Preserve system edit approval, global edit, subagent, and MCP denials, ordered shell rules, the
+  `external_directory` approval rule, and secret read guards. OpenCode appends agent rules to global rules. The last
+  matching rule wins. Set each global rule to what most agents need, and give the other agents their own rule.
 - The `external_directory` allows after the approval rule cover the Windows temporary folder, which holds OpenCode's
   own folder, `os.tmpdir()` plus `opencode`. `*/AppData/Local/Temp/*` matches the folder however the user folder is
   spelled, such as an 8.3 short name in `TEMP`, and Git Bash `/c/...` paths, which OpenCode converts to `C:/...`.
@@ -114,8 +115,8 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   planner can run existing tests and checks.
   Native `plan` has no authored prompt: its native text forbids file changes and implementation, and root
   `AGENTS.md` authorization rules cover commits, pushes, and other externally visible actions. Nothing stops `plan`
-  from changing local Git state, such as with `git switch -c` or `git add`. Like the planner and reviewers, it
-  denies the GitHub and Playwright MCP tools.
+  from changing local Git state, such as with `git switch -c` or `git add`. Like the planner and reviewers, it keeps
+  the global denial of the GitHub and Playwright MCP tools.
   Root `AGENTS.md` prefers the native `read`, `grep`, and `glob` tools for file reads and searches.
 - Native `build` is the default primary agent and the primary integrator. `agents/build.md` supplies its prompt,
   model, and permissions and merges into the native agent, which already allows `question`. `build` is OpenCode's
@@ -159,8 +160,11 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - Restart the server after editing prompts or native files. Existing sessions may retain model selections.
 - `/tools` is read-only. It lists the built-in, plugin, and MCP tools registered for the project.
 - Keep the GitHub MCP typed and disabled without credential interpolation. Do not inspect secrets for verification.
-  The Playwright MCP is enabled, and its tools run without approval. The planner, reviewers, and native `plan` deny
-  them.
+  The Playwright MCP is enabled with its `devtools`, `network`, `pdf`, `storage`, `testing`, and `vision`
+  capabilities. `storage` tools read and set cookies and web storage in the Playwright browser profile.
+  Global rules deny the GitHub and Playwright MCP tools. Only `build` allows them: Playwright tools run without
+  approval, and GitHub tools ask. `tests/agent-permissions.native.ts` checks which agents reach them through local
+  stand-in servers, so it starts no browser and reaches no remote service.
 - Keep Code Mode on for every agent that uses tools. `experimental.full_codemode` moves the built-in tools into the
   Code Mode catalog, so the model no longer receives them as direct tools. Without the flag, scripts reach only plugin
   tools, MCP tools, and the tools in the `opencode` namespace, such as session rename. The flag is experimental, so

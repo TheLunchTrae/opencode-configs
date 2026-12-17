@@ -3,9 +3,6 @@ description: Fresh read-only review of code, designs, or test suites for correct
 mode: subagent
 color: "#EEF78A"
 model: anthropic/claude-opus-5-5#high
-permissions:
-  - { action: github_*, resource: "*", effect: deny }
-  - { action: playwright_*, resource: "*", effect: deny }
 ---
 
 # Reviewer Standards
