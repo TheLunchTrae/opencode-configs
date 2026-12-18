@@ -35,7 +35,7 @@
     "eslint-plugin-regexp": "3.3.0",
     "globals": "17.12.0",
     "prettier": "3.9.6",
-    "semver": "7.8.5",
+    "semver": "7.8.6",
     "solid-js": "1.9.12",
     "typescript": "5.9.3",
     "typescript-eslint": "8.69.0"
