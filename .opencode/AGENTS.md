@@ -147,7 +147,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - Register pinned Tool Inspector once, in `opencode.jsonc` `plugins` only. It has a server part, and the CLI loads
   its TUI part from the server's plugin list. `cli.json` loads only TUI parts, so Tool Inspector does not work there.
   OpenCode installs npm plugins from that list; do not add them to `package.json`.
-  Tool Inspector 1.0 supports OpenCode 2.4.x only. Update its pin before `package.json` `engines.opencode` includes 2.5.
+  Tool Inspector 1.2 supports OpenCode 2.6.x only. Update its pin when a new OpenCode minor release comes out.
   Keep runtime metadata out of provider request options. Do not add plugin-only agent keys or compatibility layers
   for removed roles.
 - Restart the server after editing prompts or native files. Existing sessions may retain model selections.

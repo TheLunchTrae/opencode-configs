@@ -14,7 +14,7 @@
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
   },
   "engines": {
-    "opencode": "^2.4.4"
+    "opencode": "^2.6.0"
   },
   "dependencies": {
     "@opencode/plugin": "^2.4.4",
