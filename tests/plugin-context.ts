@@ -4,12 +4,13 @@ type Callback = (event: never) => Promise<void> | void;
 
 /**
  * A minimal stand-in for the V2 server plugin context. It records hook callbacks by domain and hook name. Unused
- * domains and methods are absent, so a plugin that reaches for one fails loudly. `domains` adds stand-in methods.
+ * domains and methods are absent, so a plugin that reaches for one fails loudly. `domains` adds stand-in methods
+ * and plugin options.
  */
 export const setupPlugin = async (
   plugin: Plugin.Plugin,
   directory = '/project',
-  domains: Partial<Record<'session' | 'experimental', Record<string, unknown>>> = {},
+  domains: Partial<Record<'session' | 'experimental' | 'options', Record<string, unknown>>> = {},
 ) => {
   const hooks = new Map<string, Callback[]>();
   const registration = { dispose: async () => {} };
@@ -22,7 +23,7 @@ export const setupPlugin = async (
   });
   const context = {
     location: { directory, project: { id: 'project', directory, canonical: directory } },
-    options: {},
+    options: domains.options ?? {},
     permission: domain('permission'),
     session: { ...domain('session'), ...domains.session },
     experimental: domains.experimental,

@@ -67,7 +67,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   `gh api` asks again for `-X`, `--method`, `-f`, `-F`, and `--input`.
   The `-f` rule also matches `--field`, `--raw-field`, and `-f` inside a path such as `contents/my-feature.md`.
   A `-X GET` read and a GraphQL query with `-f` also ask.
-- `plugins/push-approval.ts` can approve a plain `git push` that would ask.
+- `plugins/push-approval/` can approve a plain `git push` that would ask.
   See "Plugin contracts" before you change the push rules.
 - Local Git work runs without approval:
   commits, amends, rebases, merges, stashes, branch and tag changes, and worktrees.
@@ -237,9 +237,13 @@ Keep local plugin entrypoints in `plugins/` unless a documented loader or runtim
 Keep shared helper modules outside auto-discovered plugin directories so their exports are not treated as plugins.
 Document placement exceptions in source or these maintenance notes.
 Verify native discovery before moving or registering entrypoints,
-and do not register an auto-discovered entrypoint again.
+and do not register an auto-discovered entrypoint again, except to pass options.
 Server plugins are `plugins/<name>.ts` files. TUI-only plugins are `plugins/<name>/tui.ts` folders.
-OpenCode discovers both in the global configuration directory, so `opencode.jsonc` and `cli.json` do not list them.
+A server plugin with options is a `plugins/<name>/index.ts` folder with an entry in `opencode.jsonc` `plugins`.
+OpenCode passes options only through such an entry, ignores entries that name a file,
+and loads a discovered folder once when an entry names it too.
+OpenCode discovers all of them in the global configuration directory,
+so `opencode.jsonc` and `cli.json` do not list plugins without options.
 
 Run `npm ci` before editing plugins/extensions. Use workspace TypeScript and preserve compiler/OpenTUI JSX settings.
 The DOM library supports Solid declarations; runtime ESLint globals remain limited to Node.js.
@@ -318,26 +322,32 @@ Keep its phrase list narrow to avoid false positives.
 `off` disables the guard, and any other value blocks only leaks.
 Comment detection is heuristic, not a parser.
 
-`plugins/push-approval.ts` answers the `git push` prompt for the user when their own messages asked for the push.
-Its permission `evaluate` hook sends the messages and the command to a small model through `experimental.generate.text`.
+`plugins/push-approval/` answers the `git push` prompt for the user when their own messages asked for the push.
+Its permission `evaluate` hook sends the messages, the push, and the branch to a small model
+through `experimental.generate.text`.
+Do not send the rest of the shell call: an agent writes commit messages and other text in it.
 Keep the judgment of the messages in that model, not in phrase lists.
 Keep the limits in code, because a model can be wrong or misled:
 only an `ask` can change, only to `allow`, and only for one plain push of the current branch or `HEAD`
 from the session directory, with commit and output commands around it.
 Forced, deleting, mirroring, tag, `src:dst`, URL, and hook-skipping pushes always ask.
 Permission resources leave out `export`, literal `cd` targets, and the `workdir` argument,
-so the plugin records the full shell call in `execute.before` and checks it too.
+so the plugin records the full shell call in `execute.before`
+and asks when the resources do not cover all of it.
 Agents write the prompts of child sessions, and with Code Mode they can prompt any session.
-Both reach the `prompt` hook. Child sessions always ask, and prompts with `metadata` do not count as user messages.
-Any push, also one that the user approves by hand, uses up the messages before it.
+Both reach the `prompt` hook. Child sessions always ask, and prompts with `sessionOrigin` metadata are ignored.
+Prompts with other metadata can set limits but cannot request a push.
+Any push, also one that the user approves by hand or that a child session runs, uses up the messages before it.
 Later judgments see used messages only as limits. A message that arrives during a judgment keeps the prompt.
 Do not shorten the history: a cut could remove an instruction not to push. Above the size limit the push asks.
-Messages are held in memory only, so a server restart drops them.
+Messages are held in memory only, so a server restart or a fork drops them, including limits.
 Known limits: pasted text and the text of a custom command are part of the user's message,
 and only the model's instructions separate pasted text from their own words.
-Undoing a message does not remove it. An agent that calls the OpenCode server directly from the shell is not detected.
+Undoing a message does not remove it.
+The plugin does not see answers to the `question` tool or a plain `/goal`.
+An agent that calls the OpenCode server directly from the shell is not detected.
 Git configuration, such as `remote.<name>.push` or `push.followTags`, can change what a plain push does.
-`OPENCODE_PUSH_APPROVAL` sets the model as `provider/model`, and `off` disables the plugin.
+The `model` option of its `opencode.jsonc` entry sets the model. Without the option, the plugin does nothing.
 Native tests use the mock provider, so they do not show how well a real model judges messages.
 
 The `/inspect-config` and `/inspect-context` panels are TUI plugins

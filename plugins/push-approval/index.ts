@@ -4,13 +4,14 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 // Approves a `git push` that would otherwise ask, when the user's own messages request it. A small model makes that
-// judgment from the messages and the exact command, because wording such as "push" is too ambiguous to match as text.
+// judgment from the messages and the exact push command, because wording such as "push" is too ambiguous to match as text.
 //
 // The model can only turn an ask into an allow, and only for a plain push of the current branch from the session
 // directory. Deny rules run before this hook. Every other outcome, including an error or a timeout, keeps the normal
 // prompt. Each message can request one push. Later judgments still see it, but only for the limits it sets.
 //
-// OPENCODE_PUSH_APPROVAL sets the judging model as `provider/model`, or `off` disables the plugin.
+// The `model` option in the `plugins` list of `opencode.jsonc` sets the judging model as `provider/model` or
+// `provider/model#variant`. Without it, the plugin does nothing.
 
 interface UserMessage {
   readonly text: string;
@@ -29,7 +30,6 @@ interface PendingCalls {
   readonly calls: ShellCall[];
 }
 
-const DEFAULT_MODEL = 'anthropic/claude-haiku-5-5';
 const TIMEOUT_MS = 15_000;
 // Above this size a judgment is skipped. Shortening the history could remove an instruction not to push.
 const MAX_HISTORY_LENGTH = 100_000;
@@ -39,10 +39,12 @@ const MAX_HISTORY_LENGTH = 100_000;
 const PUSH_OPTIONS = new Set(['-u', '--set-upstream', '-v', '--verbose', '-q', '--quiet', '--progress', '--porcelain']);
 // A remote name, not a URL or path.
 const REMOTE = /^\w[\w-]*$/;
-// Any Git push, also with global options such as `git -C <dir> push`.
-const ANY_PUSH = /(?:^|\s)git\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*push(?:\s|$)/;
-// Commands that agents combine with a push and that cannot change which repository it uses.
-const COMPANION = /^(?:git (?:add|commit|status|log|diff|rev-parse)|echo|cat|head|tail)(?:\s|$)/;
+// Any Git push, also with leading assignments, a path to Git, or global options such as `git -C <dir> push`.
+const ANY_PUSH =
+  /^(?:\w+=\S*\s+)*(?:\S*[/\\])?git(?:\.exe)?\s+(?:-\S+\s+(?:(?:"[^"]*"|'[^']*'|(?!stash\s)[^-\s"']\S*)\s+)?)*push(?:\s|$)/;
+// Commands that agents combine with a push and that cannot change which repository or branch it uses.
+const COMPANION =
+  /^(?:git (?:add|commit|status|log|diff|show|rev-parse|branch --show-current)|echo|cat|head|tail|true)(?:\s|$)/;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
@@ -51,7 +53,7 @@ const isPush = (command: string): boolean => /^git push(?:\s|$)/.test(command);
 /** True for a push without risky options whose target, if named, is `branch` or HEAD. */
 const isPlainPush = (command: string, branch: string): boolean => {
   const words = command
-    .replace(/\s+2>&1$/, '')
+    .replace(/\s+2>(?:&1|\/dev\/null)$/, '')
     .split(/\s+/)
     .slice(2);
   const targets = words.filter((word) => !PUSH_OPTIONS.has(word));
@@ -62,55 +64,30 @@ const isPlainPush = (command: string, branch: string): boolean => {
   );
 };
 
-/** The command with each quoted string replaced by `_`, or undefined for an unclosed quote or an outside backslash. */
-const maskQuotes = (command: string): string | undefined => {
-  let masked = '';
-  let quote = '';
-  for (let index = 0; index < command.length; index += 1) {
-    const char = command[index];
-    if (quote !== '') {
-      if (char === '\\' && quote === '"') {
-        index += 1;
-      } else if (char === quote) {
-        quote = '';
-      }
-    } else if (char === '\\') {
-      return undefined;
-    } else if (char === '"' || char === "'") {
-      quote = char;
-      masked += '_';
-    } else {
-      masked += char;
-    }
-  }
-  return quote === '' ? masked : undefined;
-};
-
 /**
- * True when one push and companion commands are all that the call runs. A permission request leaves out parts of a
- * call that change what the push does, such as `export GIT_DIR=...` and `cd <dir>`, so the full command is checked too.
+ * True when the resources are one push and companion commands, and cover the whole call. OpenCode leaves out parts that
+ * can change what the push does, such as `export GIT_DIR=...` and `cd <dir>`, so any other text keeps the prompt.
  */
 const isPushOnly = (resources: readonly string[], command: string): boolean => {
-  const masked = maskQuotes(command);
-  if (masked === undefined) {
-    return false;
-  }
-  const segments = masked
-    .replaceAll('2>&1', '')
-    .split(/&&|\|\||[;|&\n]/)
-    .map((segment) => segment.trim())
-    .filter((segment) => segment !== '');
-  return [resources, segments].every(
-    (commands) =>
-      commands.filter(isPush).length === 1 && commands.every((entry) => isPush(entry) || COMPANION.test(entry)),
+  const rest = resources
+    .toSorted((first, second) => second.length - first.length)
+    .reduce((text, resource) => text.replace(resource, () => ' '), command);
+  return (
+    /^[\s;&|]*$/.test(rest) &&
+    resources.filter(isPush).length === 1 &&
+    resources.every((resource) => isPush(resource) || COMPANION.test(resource))
   );
 };
 
-const readModel = (): { providerID: string; id: string } | undefined => {
-  const value = process.env.OPENCODE_PUSH_APPROVAL?.trim() ?? '';
-  const model = value === '' ? DEFAULT_MODEL : value;
-  const slash = model.indexOf('/');
-  return slash > 0 ? { providerID: model.slice(0, slash), id: model.slice(slash + 1) } : undefined;
+interface ModelRef {
+  readonly providerID: string;
+  readonly id: string;
+  readonly variant?: string;
+}
+
+const parseModel = (value: unknown): ModelRef | undefined => {
+  const match = typeof value === 'string' ? /^([^/#]+)\/([^#]+)(?:#(.+))?$/.exec(value) : null;
+  return match === null ? undefined : { providerID: match[1], id: match[2], variant: match[3] };
 };
 
 /** The checked-out branch. Git fails for a detached HEAD, which keeps the prompt. */
@@ -132,7 +109,7 @@ ${JSON.stringify(earlier)}
 NEW user messages, oldest first, as a JSON array:
 ${JSON.stringify(recent)}
 
-Shell command, as a JSON string:
+Push command, as a JSON string:
 ${JSON.stringify(command)}
 
 Current branch, as a JSON string:
@@ -168,18 +145,31 @@ const withTimeout = async <Value>(work: Promise<Value>): Promise<Value> => {
 export default Plugin.define({
   id: 'push-approval',
   async setup(context) {
+    const model = parseModel(context.options.model);
+    if (model === undefined) {
+      return;
+    }
     const messagesBySession = new Map<string, UserMessage[]>();
     const pendingBySession = new Map<string, PendingCalls>();
 
+    const markUsed = (sessionID: string): void => {
+      for (const message of messagesBySession.get(sessionID) ?? []) {
+        message.used = true;
+      }
+    };
+
     await context.session.hook('prompt', (event) => {
-      // Code Mode lets an agent prompt a session. OpenCode marks the origin of those prompts in the metadata, and
-      // prompts that the user types have none.
-      if (event.metadata !== undefined) {
+      // Code Mode lets an agent prompt a session, and OpenCode records which session such a prompt came from.
+      if (event.metadata !== undefined && 'sessionOrigin' in event.metadata) {
         return;
       }
       const messages = messagesBySession.get(event.sessionID) ?? [];
       messages.push({ text: event.prompt.text, used: false });
       messagesBySession.set(event.sessionID, messages);
+      // Prompts that the user types have no metadata. Any other source can set limits but cannot request a push.
+      if (event.metadata !== undefined) {
+        markUsed(event.sessionID);
+      }
     });
 
     await context.tool.hook('execute.before', (event) => {
@@ -210,33 +200,33 @@ export default Plugin.define({
       const recent = messages.filter(({ used }) => !used).map(({ text }) => text);
       // Marked for every push, also one that the user or a rule approves, and before the first await. One request
       // therefore cannot cover a second or a parallel push.
-      for (const message of messages) {
-        message.used = true;
-      }
-      const model = readModel();
+      markUsed(event.sessionID);
       const call = findCall(event.sessionID, event.source?.messageID);
-      if (
-        event.effect !== 'ask' ||
-        model === undefined ||
-        call === undefined ||
-        recent.length === 0 ||
-        !isPushOnly(event.resources, call.command)
-      ) {
-        return;
-      }
       const judge = async (): Promise<boolean> => {
         const session = await context.session.get({ sessionID: event.sessionID });
+        if (session.parentID !== undefined) {
+          // An agent writes the prompt of a child session, so its text is not the user's request. The push can be the
+          // one that the user requested in the parent session.
+          markUsed(session.parentID);
+          return false;
+        }
         const { directory } = session.location;
-        // An agent writes the prompt of a child session, so its text is not the user's request.
-        if (session.parentID !== undefined || resolve(directory, call.workdir ?? '.') !== resolve(directory)) {
+        const push = event.resources.find(isPush);
+        if (
+          event.effect !== 'ask' ||
+          call === undefined ||
+          push === undefined ||
+          recent.length === 0 ||
+          !isPushOnly(event.resources, call.command) ||
+          resolve(directory, call.workdir ?? '.') !== resolve(directory)
+        ) {
           return false;
         }
         const branch = await currentBranch(directory);
-        const prompt = buildPrompt(earlier, recent, call.command, branch);
-        if (
-          !event.resources.filter(isPush).every((push) => isPlainPush(push, branch)) ||
-          prompt.length > MAX_HISTORY_LENGTH
-        ) {
+        // Only the checked push goes to the model. The rest of the call, such as a commit message, is text that the
+        // agent wrote.
+        const prompt = buildPrompt(earlier, recent, push, branch);
+        if (!isPlainPush(push, branch) || prompt.length > MAX_HISTORY_LENGTH) {
           return false;
         }
         const answer = await context.experimental.generate.text({ model, prompt });
@@ -249,7 +239,7 @@ export default Plugin.define({
           event.effect = 'allow';
         }
       } catch {
-        // The effect stays `ask`, so the user decides.
+        // The effect stays as it was, so the user decides.
       }
     });
   },

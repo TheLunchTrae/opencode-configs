@@ -17,8 +17,9 @@ const pushFixture = async (
   t.after(() => provider.close());
   provider.answerWith(answer);
   const policy = await repositoryPolicy();
-  const fixture = await nativeFixture(['push-approval.ts'], provider.baseURL, {
+  const fixture = await nativeFixture(['push-approval'], provider.baseURL, {
     ...policy,
+    plugins: [{ package: './plugins/push-approval', options: { model: 'mock/fixture' } }],
     // The last rule denies `execute`, which Code Mode needs.
     ...(codeMode ? { permissions: policy.permissions.slice(0, -1), experimental: { full_codemode: true } } : {}),
   });
@@ -28,14 +29,12 @@ const pushFixture = async (
   const git = (cwd: string, ...args: string[]) => spawnSync('git', args, { cwd, env: fixture.env, encoding: 'utf8' });
   for (const [cwd, ...args] of [
     [fixture.root, 'init', '--bare', remote],
+    [fixture.root, 'config', '--global', 'user.name', 'Fixture'],
+    [fixture.root, 'config', '--global', 'user.email', 'fixture@example.com'],
     ...[fixture.project, other].flatMap((directory) => [
       [fixture.root, 'init', '-b', 'topic', directory],
       [directory, 'remote', 'add', 'origin', remote],
-      [
-        directory,
-        ...['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com'],
-        ...['commit', '--allow-empty', '-m', 'Start'],
-      ],
+      [directory, 'commit', '--allow-empty', '-m', 'Start'],
     ]),
   ]) {
     const result = git(cwd, ...args);
@@ -44,8 +43,7 @@ const pushFixture = async (
   return {
     provider,
     // Without `--auto`, a run rejects every request that still asks.
-    run: (prompt: string) =>
-      fixture.run(prompt, { OPENCODE_PUSH_APPROVAL: 'mock/fixture', OTHER: other }, [], { auto: false }),
+    run: (prompt: string) => fixture.run(prompt, { OTHER: other }, [], { auto: false }),
     pushed: () => git(fixture.root, '--git-dir', remote, 'rev-parse', '--verify', 'topic').status === 0,
   };
 };
@@ -71,6 +69,7 @@ test('risky pushes and pushes of another repository ask even when the model woul
     'git push --force origin topic',
     'export GIT_DIR="$OTHER/.git"; git push origin topic',
     'cd "$OTHER" && git push origin topic',
+    "git status --short # don't stage yet\ncd ../other # it's the lib\ngit push origin topic",
   ];
   await Promise.all(
     commands.map(async (command) => {
@@ -84,6 +83,15 @@ test('risky pushes and pushes of another repository ask even when the model woul
 });
 
 const pushScript = "await tools.shell({ command: 'git push origin topic', description: 'Push' })";
+
+test('a requested commit and push in one call runs without a prompt', async (t) => {
+  const message = `"$(cat <<'EOF'\nFix the "parser"; it's done\nEOF\n)"`;
+  const command = `git commit --allow-empty -m ${message} && git push -u origin topic 2>&1 | tail -5`;
+  const call = { name: 'shell', input: { command, description: 'Commit and push' } };
+  const { provider, run, pushed } = await pushFixture(t, 'yes', [call]);
+  assertToolRan(await run('commit/push'), provider.toolOffered());
+  assert.ok(pushed());
+});
 
 test('a requested push from a Code Mode script runs without a prompt', async (t) => {
   const call = { name: 'execute', input: { code: `return ${pushScript};` } };
