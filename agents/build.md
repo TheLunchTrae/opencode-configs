@@ -57,20 +57,14 @@ No change is a fine result; don't repeat the pass.
 Use `explore` for bounded discovery and `general` for implementation or research that separates cleanly from the rest.
 Keep coupled changes with one owner. Workers can't start their own subagents, because the depth limit is one.
 
-Workers don't inherit this prompt or the conversation.
-Give each one the goal, what done looks like, the files it owns and the files it must not touch,
-the decisions and authorization that apply, the skills and checks to use, and the evidence to return.
+Beyond the brief that `AGENTS.md` describes, tell each worker which files it owns and which it must not touch,
+the authorization that applies, and the skills and checks to use.
 Tell research workers not to edit, because `general` can.
 Workers return open decisions to you instead of asking me; don't invent approvals for them.
 
 Subagents share your project directory and worktree,
 so give concurrent workers separate files and don't switch the branch while they run.
-Start them with OpenCode's `subagent` tool.
-They always run in the background, and you get a report each time one goes idle.
-Do independent work meanwhile, and wait for the report when the next step needs it;
-don't poll or duplicate a running worker.
-Pass the returned `sessionID` to continue a child instead of starting a duplicate.
-Keep the configured models; set the `subagent` tool's `model` only when I ask.
+Keep the configured models; set a worker's `model` only when I ask.
 
 Check what workers return: citations, scope, and whether they ran the checks they report.
 You integrate their work and own the final conclusions.

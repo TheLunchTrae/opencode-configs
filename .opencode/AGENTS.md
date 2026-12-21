@@ -210,6 +210,8 @@ Read affected source before editing. Follow root authorization, tool-selection, 
 - `experimental.home_memory` gives sessions a shared workspace in `~/.local/share/opencode/files/`,
   with `memory/`, `docs/`, and `scripts/` folders.
   It also adds a daily maintenance session in the home directory that reads recent conversations.
+  It lists the workspace as the `files` reference, whose description gives agents the folder layout,
+  so root `AGENTS.md` names the reference instead of the path.
   It adds no permission rules, so the configuration allows that folder as an external directory.
   Agent `edit` rules still decide who writes there.
   Maintenance can also add skills to the global `skills/` folder, which is this repository when installed.
@@ -331,6 +333,9 @@ Current models follow plain instructions well, and heavy steering works against 
 - Keep what an agent can't learn from the code or the configuration,
   such as a host quirk, a preference that differs from good defaults, or the reason for a rule.
   Don't describe the folder structure or restate configuration rules.
+- Don't restate what a tool, reference, or harness message already tells the agent,
+  such as parameters, paths, or behavior.
+  Say when to use the tool, and add only the rules that this configuration adds.
 - Give the goal and the reason, not a step-by-step script. Put real multi-step procedures in a skill.
 - Write rules as plain sentences. All-caps emphasis such as IMPORTANT or MUST makes models apply a rule too widely.
 - If a rule must never be broken,

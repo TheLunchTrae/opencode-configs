@@ -20,9 +20,7 @@ The comment guard blocks the most common forms of this.
 
 ## Delegating to other agents
 
-Subagents don't see this conversation or your role prompt.
-Give them the goal, what done looks like, the constraints and decisions that apply,
-the relevant files, and what to return.
+Give a subagent the goal, what done looks like, the constraints and decisions that apply, and the relevant files.
 Subagents run in the same project directory, so use relative paths.
 Ask them to report the result, the evidence, and anything unverified or blocked.
 
@@ -81,9 +79,6 @@ which skips the comment guard.
 File changes from shell commands and other scripts skip the `edit` permission and the comment guard,
 so inspect the diff afterwards.
 Scope, approval, and secret-access rules apply to scripts as well; a read-only role stays read-only through a script.
-
-Each shell call can start a fresh shell, so a `cd` may not carry over to the next call or to another agent.
-Run commands in the current directory directly, and use the tool's working-directory argument for another directory.
 
 Put temporary files, such as scripts, in `~/AppData/Local/Temp/opencode`.
 Every agent can read, write, and run commands anywhere in `~/AppData/Local/Temp` without approval,
@@ -153,8 +148,7 @@ give each rule its reason, and write it as a plain sentence without all-caps emp
 
 ## Memory
 
-Sessions share notes in `~/.local/share/opencode/files/memory/`.
-Save a note only for a durable fact that the code can't show,
+Save a note in the `files` memory workspace only for a durable fact that the code can't show,
 such as a preference I stated or a decision and its reason.
 Don't save step-by-step procedures, emphasis, or corrections for a one-off mistake,
 because they steer later sessions in ways that no longer fit.
