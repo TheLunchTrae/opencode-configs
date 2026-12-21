@@ -42,22 +42,18 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   only to narrow an earlier ask. Commands that Git or the user can undo run without approval, such as branch and tag
   deletion, which the reflog or a fetch restores. Do not add rules for commands that agents run only when the user asks,
   such as history rewrites, reflog expiry, or account logins, or for obfuscated forms that agents do not write. Root
-  `AGENTS.md` Shell Safety lists the commands agents must not run, and its authorization rules cover commits, pushes,
+  `AGENTS.md` "Actions that can't be undone" covers the rest, and its Authorization section covers commits, pushes,
   and other externally visible actions. Agents run project scripts through the shell, so `shell.env` scrubbing covers
   them.
-- Package publishing is denied: `npm publish` and `npm unpublish` with their `npm pu` and `npm unp` abbreviations,
-  `pnpm publish`, `bun publish`, `yarn publish`, `yarn npm publish`, `cargo publish`, `cargo yank`, `dotnet nuget push`,
-  `dotnet nuget delete`, `twine upload`, also through `python -m` and `python3 -m`, `uv publish`, `poetry publish`,
-  `hatch publish`, `gem push`, `deno publish`, and `vsce publish`, also through `npx`, `pnpm`, `yarn`, and `bunx`.
+- Package publishing is denied for each package manager's publish, unpublish, yank, and push commands, also through
+  `npx`, `pnpm`, `yarn`, `bunx`, and `python -m`. `opencode.jsonc` holds the list.
 - Remote changes ask: `git push`, Git global options before `push` such as `git -C <dir> push`, `gh` commands other than
   the allowed ones, `docker push`, and `terraform apply` and `destroy`. The push rule for global options also asks for
-  `git -C <dir> stash push`. `gh pr create` and `gh repo sync` can push, so `gh` writes ask like `git push`. The allowed
-  `gh` commands are `--version` and `version`; `auth status`; `issue list`, `status`, and `view`; `label list`;
-  `pr checkout`, `checks`, `diff`, `list`, `status`, and `view`; `release download`, `list`, and `view`; `repo clone`
-  and `view`; `run download`, `list`, `view`, and `watch`; `search`; `workflow list` and `view`; and `api`.
-  `gh auth status` asks again with `-t` or `--show-token`. `gh api` asks again for `-X`, `--method`, `-f`, `-F`, and
-  `--input`. The `-f` rule also matches `--field`, `--raw-field`, and `-f` inside a path such as
-  `contents/my-feature.md`. A `-X GET` read and a GraphQL query with `-f` also ask.
+  `git -C <dir> stash push`. `gh pr create` and `gh repo sync` can push, so `gh` writes ask like `git push`.
+  Read-only `gh` subcommands and `gh api` are allowed, as listed in `opencode.jsonc`. `gh auth status` asks again
+  with `-t` or `--show-token`. `gh api` asks again for `-X`, `--method`, `-f`, `-F`, and `--input`. The `-f` rule
+  also matches `--field`, `--raw-field`, and `-f` inside a path such as `contents/my-feature.md`. A `-X GET` read and
+  a GraphQL query with `-f` also ask.
 - Local Git work runs without approval: commits, amends, rebases, merges, stashes, branch and tag changes, and
   worktrees. These Git rules ask because they discard uncommitted work: `git checkout` with `--`, with an argument that
   contains `.` or ends in `/`, or with `-f` or `--force` and its abbreviations; `git switch` with `-f`, `--force`,
@@ -86,10 +82,9 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   for a second word after the options or a `..`: `rm -* * ?*` and `rm -* *..*` ask, and their `rm -rf` and `rm -fr`
   forms deny. So a second path, a redirection such as `2>/dev/null`, `--`, or a second option word keeps the earlier
   ask or deny. The rules do not change non-temporary deletes. `rm` without options and with `$TEMP` still asks.
-- Data loss outside Git asks: Docker prune commands, `docker volume rm` and `remove`, `docker compose down` and
-  `docker-compose down` with `-v` or `--volumes`, `dotnet ef database drop`, Doctrine `:drop` commands,
-  `prisma migrate reset`, `--force-reset`, `--accept-data-loss`, and `dropdb`. The Doctrine, Prisma, and option
-  rules match anywhere in a command, such as `php bin/console doctrine:database:drop`, and so also ask for quoted
+- Data loss outside Git asks: Docker prunes and volume removal, database drops and resets for the ORMs in use, and
+  options such as `--force-reset` and `--accept-data-loss`. The Doctrine, Prisma, and option rules match anywhere in a
+  command, such as `php bin/console doctrine:database:drop`, and so also ask for quoted
   text such as commit messages and search patterns. Not matched: Laravel `artisan migrate:fresh`, `migrate:reset`,
   and `db:wipe`, and `docker rm -v` and `docker compose rm -v`.
 - OpenCode on Linux matches shell rules case-sensitively. The Windows build ignores case in shell rules.
@@ -129,15 +124,14 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   relevant work. Do not recreate language personas, automatic stage fan-out, or universal response envelopes.
 - Conditional references remain under the hidden `agent-references` reference in `references/agent/`.
   Keep a reference only for guidance that is read rarely. Guidance that every agent needs lives in root `AGENTS.md`,
-  such as Coding Standards. Guidance with one main consumer lives in that prompt, such as delegation and completion in
+  such as its Code section. Guidance with one main consumer lives in that prompt, such as delegation and completion in
   the primary agent. The `delivery` skill carries its own short copy of the completion checks.
   A procedure with a clear trigger and several consumers is a skill, such as `testing-standards`.
   Verify moved-file consumers during migrations; hidden visibility grants no permission.
-- Agents and skills hold their own copies of shared guidance. When you change a copied section, change every copy.
-  The copies differ only in heading levels and in the sentences that state their scope.
-  - Implementation guidance: `agents/build.md` and `skills/verification-tests/SKILL.md`.
-  - Reviewer standards, review target, and review criteria: `agents/code-reviewer.md`,
-    `agents/security-reviewer.md`, and `skills/test-audit/SKILL.md`.
+- The reviewer standards, review target, and severity and verdict sections are copied into
+  `agents/code-reviewer.md`, `agents/security-reviewer.md`, and `skills/test-audit/SKILL.md`, because a skill can't
+  rely on an agent prompt being loaded. When you change one copy, change all three. They differ only in heading levels
+  and in the sentences that state their scope.
 - Keep required references and guidance with standalone skills. Skills cannot override role or authorization limits.
 - OpenCode loads global instructions for task sessions; children do not inherit parent role prompts.
   Built-ins without authored prompts must retain native fallback prompts.
@@ -273,7 +267,9 @@ Do not add workflow-stage tracking to these panels.
 
 Read `@agent-references/asd-ste100.md`; apply repository rules first. Use LF, readable Markdown, and 120-character
 lines except indivisible URLs or literals. Preserve code, paths, identifiers, uncertainty, and requirement strength.
-Use two spaces for YAML indentation. Keep skill bodies concise without weakening safeguards.
+Use two spaces for YAML indentation. Write prompts, agents, skills, and commands by the root `AGENTS.md` "Writing
+instructions" rules: keep what the code and configuration can't show, give goals with reasons, use plain sentences
+without all-caps emphasis, and move rules that must hold into permissions, plugins, or tests.
 
 Before adapting third-party text, inspect the source and license. Required notices belong in `notices/` with covered
 files identified in the README. Keep the root license separate and include notices with standalone distributions.

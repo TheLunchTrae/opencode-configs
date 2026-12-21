@@ -14,7 +14,7 @@ Inspect the project root and state conventions. Prefer its established planning 
 Otherwise, propose `.opencode/task-state/<task-id>/HANDOFF.md` under the work project's root.
 Do not assume this proposed path exists. Use a simple task ID without separators or traversal.
 Confirm the destination, including symlink resolution, remains inside the project.
-Never write work-project state into the global OpenCode configuration directory.
+Don't write work-project state into the global OpenCode configuration directory, because it ships to every project.
 
 Saving needs authorization. `/checkpoint` authorizes a new checkpoint, not overwriting unrelated content.
 Preserve notes and uncommitted changes. Return the handoff in chat if writing is blocked.
