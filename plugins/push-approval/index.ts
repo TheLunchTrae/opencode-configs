@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 // Approves a `git push` that would otherwise ask, when the user's own messages request it. A small model makes that
-// judgment from the messages and the exact push command, because wording such as "push" is too ambiguous to match as text.
+// judgment from the messages and the push command, because wording such as "push" is too ambiguous to match as text.
 //
 // The model can only turn an ask into an allow, and only for a plain push of the current branch from the session
 // directory. Deny rules run before this hook. Every other outcome, including an error or a timeout, keeps the normal
@@ -39,9 +39,13 @@ const MAX_HISTORY_LENGTH = 100_000;
 const PUSH_OPTIONS = new Set(['-u', '--set-upstream', '-v', '--verbose', '-q', '--quiet', '--progress', '--porcelain']);
 // A remote name, not a URL or path.
 const REMOTE = /^\w[\w-]*$/;
-// Any Git push, also with leading assignments, a path to Git, or global options such as `git -C <dir> push`.
-const ANY_PUSH =
-  /^(?:\w+=\S*\s+)*(?:\S*[/\\])?git(?:\.exe)?\s+(?:-\S+\s+(?:(?:"[^"]*"|'[^']*'|(?!stash\s)[^-\s"']\S*)\s+)?)*push(?:\s|$)/;
+// Any Git push, also with leading assignments, a wrapper, a path to Git, or global options such as `git -C <dir> push`.
+const WORD_PART = String.raw`(?:"[^"]*"|'[^']*'|[^\s"'])`;
+const ANY_PUSH = new RegExp(
+  String.raw`^(?:\w+=${WORD_PART}*\s+|(?:env|time|command)\s+)*` +
+    String.raw`(?:(?:\S*[/\\])?git(?:\.exe)?|"[^"]*[/\\]git(?:\.exe)?")\s+` +
+    String.raw`(?:-\S+\s+(?:(?!-|stash\s)${WORD_PART}+\s+)?)*push(?:\s|$)`,
+);
 // Commands that agents combine with a push and that cannot change which repository or branch it uses.
 const COMPANION =
   /^(?:git (?:add|commit|status|log|diff|show|rev-parse|branch --show-current)|echo|cat|head|tail|true)(?:\s|$)/;
@@ -65,17 +69,21 @@ const isPlainPush = (command: string, branch: string): boolean => {
 };
 
 /**
- * True when the resources are one push and companion commands, and cover the whole call. OpenCode leaves out parts that
- * can change what the push does, such as `export GIT_DIR=...` and `cd <dir>`, so any other text keeps the prompt.
+ * True when the call is one push and companion commands, and nothing else. OpenCode leaves out parts that can change
+ * what the push does, such as `export GIT_DIR=...` and `cd <dir>`, so any other text keeps the prompt. It also lists
+ * commands inside a substitution, and lists equal commands once, so the push must occur once and outside the
+ * companions.
  */
-const isPushOnly = (resources: readonly string[], command: string): boolean => {
-  const rest = resources
+const isPushOnly = (resources: readonly string[], push: string, command: string): boolean => {
+  const companions = resources.filter((resource) => resource !== push);
+  const rest = companions
     .toSorted((first, second) => second.length - first.length)
-    .reduce((text, resource) => text.replace(resource, () => ' '), command);
+    .reduce((text, companion) => text.replace(companion, () => ' '), command);
   return (
-    /^[\s;&|]*$/.test(rest) &&
-    resources.filter(isPush).length === 1 &&
-    resources.every((resource) => isPush(resource) || COMPANION.test(resource))
+    companions.every((companion) => COMPANION.test(companion)) &&
+    command.split(push).length === 2 &&
+    rest.includes(push) &&
+    /^(?:[\s;&|]|\\\n)*$/.test(rest.replace(push, () => ' '))
   );
 };
 
@@ -147,6 +155,10 @@ export default Plugin.define({
   async setup(context) {
     const model = parseModel(context.options.model);
     if (model === undefined) {
+      if (context.options.model !== undefined) {
+        // OpenCode reports the plugin as failed. Pushes keep the normal prompt.
+        throw new Error('push-approval: the model option must be `provider/model` or `provider/model#variant`');
+      }
       return;
     }
     const messagesBySession = new Map<string, UserMessage[]>();
@@ -217,7 +229,7 @@ export default Plugin.define({
           call === undefined ||
           push === undefined ||
           recent.length === 0 ||
-          !isPushOnly(event.resources, call.command) ||
+          !isPushOnly(event.resources, push, call.command) ||
           resolve(directory, call.workdir ?? '.') !== resolve(directory)
         ) {
           return false;

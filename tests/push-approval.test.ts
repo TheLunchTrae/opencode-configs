@@ -142,6 +142,10 @@ describe('push-approval plugin', () => {
       ['git -C ../other push', undefined, 'ask'],
       ['git -C "../my repo" push', undefined, 'ask'],
       ['/usr/bin/git push', undefined, 'allow'],
+      ['"C:/Program Files/Git/bin/git.exe" push', undefined, 'allow'],
+      ['git -c user.name="A B" push', undefined, 'ask'],
+      ['GIT_SSH_COMMAND="ssh -i key" git push', undefined, 'allow'],
+      ['env git push', undefined, 'allow'],
       ['GIT_DIR=../other/.git git push', undefined, 'allow'],
       ['git push', undefined, 'allow'],
     ] as const) {
@@ -239,6 +243,7 @@ describe('push-approval plugin', () => {
       ['git push', undefined, '.'],
       ['git push', undefined, directory],
       ['git push 2>&1', undefined, undefined],
+      ['git add -A && \\\ngit push', ['git add -A', 'git push'], undefined],
       ['git push 2>/dev/null || true', ['git push 2>/dev/null', 'true'], undefined],
       ['git branch --show-current && git push', ['git branch --show-current', 'git push'], undefined],
       [
@@ -305,6 +310,9 @@ describe('push-approval plugin', () => {
       ["git status # don't\ncd other # it's\ngit push", ['git status', 'git push'], undefined],
       ["echo start # don't\nexport GIT_DIR=other # it's\ngit push", ['echo start', 'git push'], undefined],
       ['(cd other; git push)', ['git push'], undefined],
+      ['echo "$(cd other && git push)"', ['echo "$(cd other && git push)"', 'git push'], undefined],
+      ['cat <(cd other; git push)', ['cat <(cd other; git push)', 'git push'], undefined],
+      ['echo "$(cd other && git push)"; git push', ['echo "$(cd other && git push)"', 'git push'], undefined],
       ['git branch -f topic main && git push', ['git branch -f topic main', 'git push'], undefined],
       ['git push', ['git push'], '../other'],
     ] as const) {
@@ -333,9 +341,10 @@ describe('push-approval plugin', () => {
   });
 
   it('does nothing without a valid model option', async () => {
-    for (const options of [{}, { model: '' }, { model: 'small' }, { model: 1 }]) {
-      const { hooks } = await setupPlugin(plugin, directory, { options });
-      assert.equal(hooks.size, 0, JSON.stringify(options));
+    for (const options of [{ model: '' }, { model: 'small' }, { model: 1 }]) {
+      await assert.rejects(setupPlugin(plugin, directory, { options }), /model option/, JSON.stringify(options));
     }
+    const { hooks } = await setupPlugin(plugin, directory);
+    assert.equal(hooks.size, 0);
   });
 });

@@ -69,6 +69,8 @@ test('risky pushes and pushes of another repository ask even when the model woul
     'git push --force origin topic',
     'export GIT_DIR="$OTHER/.git"; git push origin topic',
     'cd "$OTHER" && git push origin topic',
+    'echo "$(cd ../other && git push origin topic)"',
+    'echo "$(cd ../other && git push origin topic)"; git push origin topic',
     "git status --short # don't stage yet\ncd ../other # it's the lib\ngit push origin topic",
   ];
   await Promise.all(
