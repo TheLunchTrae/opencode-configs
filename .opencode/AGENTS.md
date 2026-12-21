@@ -263,13 +263,27 @@ The context inspector marks a record when the server lists its message in the cu
 The config panel shows request header names only, because a header name does not show if its value is a credential.
 Do not add workflow-stage tracking to these panels.
 
+## Writing prompts
+
+Root `AGENTS.md`, agents, skills, commands, and references load into sessions in every project, so each line costs
+attention everywhere. Current models follow plain instructions well, and heavy steering works against them.
+
+- Keep what an agent can't learn from the code or the configuration, such as a host quirk, a preference that differs
+  from good defaults, or the reason for a rule. Don't describe the folder structure or restate configuration rules.
+- Give the goal and the reason, not a step-by-step script. Put real multi-step procedures in a skill.
+- Write rules as plain sentences. All-caps emphasis such as IMPORTANT or MUST makes models apply a rule too widely.
+- If a rule must never be broken, enforce it with a permission rule, a plugin, or a test, and keep one plain sentence
+  in the prompt that explains it.
+- Drop rules that only correct a one-off mistake or an older model's habit, and rules that a linter or formatter
+  checks.
+- When you shorten an instruction, check that its conditions and exceptions survive. Report behavior changes
+  separately from wording changes.
+
 ## Documentation and third-party material
 
 Read `@agent-references/asd-ste100.md`; apply repository rules first. Use LF, readable Markdown, and 120-character
 lines except indivisible URLs or literals. Preserve code, paths, identifiers, uncertainty, and requirement strength.
-Use two spaces for YAML indentation. Write prompts, agents, skills, and commands by the root `AGENTS.md` "Writing
-instructions" rules: keep what the code and configuration can't show, give goals with reasons, use plain sentences
-without all-caps emphasis, and move rules that must hold into permissions, plugins, or tests.
+Use two spaces for YAML indentation.
 
 Before adapting third-party text, inspect the source and license. Required notices belong in `notices/` with covered
 files identified in the README. Keep the root license separate and include notices with standalone distributions.
