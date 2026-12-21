@@ -67,6 +67,8 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   `gh api` asks again for `-X`, `--method`, `-f`, `-F`, and `--input`.
   The `-f` rule also matches `--field`, `--raw-field`, and `-f` inside a path such as `contents/my-feature.md`.
   A `-X GET` read and a GraphQL query with `-f` also ask.
+- `plugins/push-approval.ts` can approve a plain `git push` that would ask.
+  See "Plugin contracts" before you change the push rules.
 - Local Git work runs without approval:
   commits, amends, rebases, merges, stashes, branch and tag changes, and worktrees.
   These Git rules ask because they discard uncommitted work:
@@ -315,6 +317,20 @@ Keep its phrase list narrow to avoid false positives.
 `OPENCODE_COMMENT_GUARD=all` blocks every new non-directive comment,
 `off` disables the guard, and any other value blocks only leaks.
 Comment detection is heuristic, not a parser.
+
+`plugins/push-approval.ts` answers the `git push` prompt for the user when their own messages asked for the push.
+Its permission `evaluate` hook sends the messages and the command to a small model through `experimental.generate.text`.
+Keep the judgment of the messages in that model, not in phrase lists.
+Keep the limits in code, because a model can be wrong or misled:
+only an `ask` can change, only to `allow`, and only for one plain push with commit and output commands around it.
+Forced, deleting, mirroring, tag, `src:dst`, URL, and hook-skipping pushes always ask.
+Agents write the prompts of child sessions, and those prompts reach the `prompt` hook, so child sessions always ask.
+Each message counts for one judgment, so a retry or a second push asks.
+An error, a timeout, or any answer other than yes keeps the prompt.
+Messages are held in memory only, so a server restart drops them.
+Text that the user pastes is part of their message; only the model's instructions separate it from their own words.
+`OPENCODE_PUSH_APPROVAL` sets the model as `provider/model`, and `off` disables the plugin.
+Native tests use the mock provider, so they do not show how well a real model judges messages.
 
 The `/inspect-config` and `/inspect-context` panels are TUI plugins
 in `plugins/effective-config/` and `plugins/context-inspector/`.
