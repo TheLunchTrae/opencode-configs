@@ -322,13 +322,21 @@ Comment detection is heuristic, not a parser.
 Its permission `evaluate` hook sends the messages and the command to a small model through `experimental.generate.text`.
 Keep the judgment of the messages in that model, not in phrase lists.
 Keep the limits in code, because a model can be wrong or misled:
-only an `ask` can change, only to `allow`, and only for one plain push with commit and output commands around it.
+only an `ask` can change, only to `allow`, and only for one plain push of the current branch or `HEAD`
+from the session directory, with commit and output commands around it.
 Forced, deleting, mirroring, tag, `src:dst`, URL, and hook-skipping pushes always ask.
-Agents write the prompts of child sessions, and those prompts reach the `prompt` hook, so child sessions always ask.
-Each message counts for one judgment, so a retry or a second push asks.
-An error, a timeout, or any answer other than yes keeps the prompt.
+Permission resources leave out `export`, literal `cd` targets, and the `workdir` argument,
+so the plugin records the full shell call in `execute.before` and checks it too.
+Agents write the prompts of child sessions, and with Code Mode they can prompt any session.
+Both reach the `prompt` hook. Child sessions always ask, and prompts with `metadata` do not count as user messages.
+Any push, also one that the user approves by hand, uses up the messages before it.
+Later judgments see used messages only as limits. A message that arrives during a judgment keeps the prompt.
+Do not shorten the history: a cut could remove an instruction not to push. Above the size limit the push asks.
 Messages are held in memory only, so a server restart drops them.
-Text that the user pastes is part of their message; only the model's instructions separate it from their own words.
+Known limits: pasted text and the text of a custom command are part of the user's message,
+and only the model's instructions separate pasted text from their own words.
+Undoing a message does not remove it. An agent that calls the OpenCode server directly from the shell is not detected.
+Git configuration, such as `remote.<name>.push` or `push.followTags`, can change what a plain push does.
 `OPENCODE_PUSH_APPROVAL` sets the model as `provider/model`, and `off` disables the plugin.
 Native tests use the mock provider, so they do not show how well a real model judges messages.
 
