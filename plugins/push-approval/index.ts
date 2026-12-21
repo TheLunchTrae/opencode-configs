@@ -71,8 +71,7 @@ const isPlainPush = (command: string, branch: string): boolean => {
 /**
  * True when the call is one push and companion commands, and nothing else. OpenCode leaves out parts that can change
  * what the push does, such as `export GIT_DIR=...` and `cd <dir>`, so any other text keeps the prompt. It also lists
- * commands inside a substitution, and lists equal commands once, so the push must occur once and outside the
- * companions.
+ * commands inside a substitution, so the push must be listed once and remain after the companions are removed.
  */
 const isPushOnly = (resources: readonly string[], push: string, command: string): boolean => {
   const companions = resources.filter((resource) => resource !== push);
@@ -81,7 +80,7 @@ const isPushOnly = (resources: readonly string[], push: string, command: string)
     .reduce((text, companion) => text.replace(companion, () => ' '), command);
   return (
     companions.every((companion) => COMPANION.test(companion)) &&
-    command.split(push).length === 2 &&
+    resources.length === companions.length + 1 &&
     rest.includes(push) &&
     /^(?:[\s;&|]|\\\n)*$/.test(rest.replace(push, () => ' '))
   );

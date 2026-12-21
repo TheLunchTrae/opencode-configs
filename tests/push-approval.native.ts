@@ -87,7 +87,7 @@ test('risky pushes and pushes of another repository ask even when the model woul
 const pushScript = "await tools.shell({ command: 'git push origin topic', description: 'Push' })";
 
 test('a requested commit and push in one call runs without a prompt', async (t) => {
-  const message = `"$(cat <<'EOF'\nFix the "parser"; it's done\nEOF\n)"`;
+  const message = `"$(cat <<'EOF'\nAllow "git push -u origin topic 2>&1"; it's safe\nEOF\n)"`;
   const command = `git commit --allow-empty -m ${message} && git push -u origin topic 2>&1 | tail -5`;
   const call = { name: 'shell', input: { command, description: 'Commit and push' } };
   const { provider, run, pushed } = await pushFixture(t, 'yes', [call]);

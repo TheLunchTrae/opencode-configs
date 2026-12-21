@@ -334,8 +334,8 @@ Forced, deleting, mirroring, tag, `src:dst`, URL, and hook-skipping pushes alway
 Permission resources leave out `export`, literal `cd` targets, and the `workdir` argument,
 so the plugin records the full shell call in `execute.before`
 and asks when the resources do not cover all of it.
-They also list commands inside substitutions, and equal commands once,
-so the push must occur once and outside the other commands.
+They also list commands inside substitutions,
+so the push must be listed once and outside the other commands.
 Agents write the prompts of child sessions, and with Code Mode they can prompt any session.
 Both reach the `prompt` hook. Child sessions always ask, and prompts with `sessionOrigin` metadata are ignored.
 Prompts with other metadata can set limits but cannot request a push.
@@ -350,7 +350,7 @@ The plugin does not see answers to the `question` tool or a plain `/goal`.
 An agent that calls the OpenCode server directly from the shell is not detected.
 Git configuration, such as `remote.<name>.push` or `push.followTags`, can change what a plain push does.
 The `model` option of its `opencode.jsonc` entry sets the model. Without the option, the plugin does nothing.
-A malformed model fails the plugin at startup.
+A malformed model fails the plugin at startup, which only the OpenCode log shows.
 Native tests use the mock provider, so they do not show how well a real model judges messages.
 
 The `/inspect-config` and `/inspect-context` panels are TUI plugins

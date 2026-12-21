@@ -244,6 +244,7 @@ describe('push-approval plugin', () => {
       ['git push', undefined, directory],
       ['git push 2>&1', undefined, undefined],
       ['git add -A && \\\ngit push', ['git add -A', 'git push'], undefined],
+      ['git commit -m "Allow git push" && git push', ['git commit -m "Allow git push"', 'git push'], undefined],
       ['git push 2>/dev/null || true', ['git push 2>/dev/null', 'true'], undefined],
       ['git branch --show-current && git push', ['git branch --show-current', 'git push'], undefined],
       [
@@ -312,7 +313,11 @@ describe('push-approval plugin', () => {
       ['(cd other; git push)', ['git push'], undefined],
       ['echo "$(cd other && git push)"', ['echo "$(cd other && git push)"', 'git push'], undefined],
       ['cat <(cd other; git push)', ['cat <(cd other; git push)', 'git push'], undefined],
-      ['echo "$(cd other && git push)"; git push', ['echo "$(cd other && git push)"', 'git push'], undefined],
+      [
+        'echo "$(cd other && git push)"; git push',
+        ['echo "$(cd other && git push)"', 'git push', 'git push'],
+        undefined,
+      ],
       ['git branch -f topic main && git push', ['git branch -f topic main', 'git push'], undefined],
       ['git push', ['git push'], '../other'],
     ] as const) {
