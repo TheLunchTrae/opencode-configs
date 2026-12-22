@@ -53,13 +53,12 @@ interface SessionState {
   readonly messages: UserMessage[];
   readonly calls: Map<string, ToolCall>;
   turn: number;
-  // The session finished its work. Nothing is approved until the next message, which starts a new turn.
-  idle: boolean;
+  // The turn ended: the session went idle, was interrupted or failed, or the user rejected a request. Nothing is
+  // approved until the next message, which starts a new turn.
+  ended: boolean;
   judgments: Judgment[];
   // The sources of the requests of this turn that were left to the user.
   left: { readonly id: string; readonly messageID: string }[];
-  // A call that was left to the user ended with an error, which includes a rejection.
-  refused: boolean;
   // Actions other than pushes are judged one at a time, so each judgment knows the outcomes before it.
   queue: Promise<unknown>;
 }
@@ -381,10 +380,9 @@ export default Plugin.define({
         messages: [],
         calls: new Map(),
         turn: 0,
-        idle: false,
+        ended: false,
         judgments: [],
         left: [],
-        refused: false,
         queue: Promise.resolve(),
       };
       sessions.set(sessionID, state);
@@ -443,8 +441,8 @@ export default Plugin.define({
     };
 
     await context.session.hook('prompt', (event) => {
-      // Code Mode lets an agent prompt a session, and OpenCode records which session such a prompt came from. An idle
-      // session that such a prompt wakes stays idle here, so nothing is approved.
+      // Code Mode lets an agent prompt a session, and OpenCode records which session such a prompt came from. Such a
+      // prompt does not start a turn, so nothing is approved when it wakes a session whose turn ended.
       if (event.metadata !== undefined && 'sessionOrigin' in event.metadata) {
         return;
       }
@@ -452,12 +450,11 @@ export default Plugin.define({
       // Prompts that the user types have no metadata. Any other source can set limits but cannot request an action,
       // and it starts a new turn, so that a request typed before it cannot override its limits.
       const typed = event.metadata === undefined;
-      if (state.idle || !typed) {
-        state.idle = false;
+      if (state.ended || !typed) {
+        state.ended = false;
         state.turn += 1;
         state.judgments = [];
         state.left = [];
-        state.refused = false;
       }
       state.messages.push({ text: event.prompt.text, turn: state.turn, typed, used: false });
       if (!typed) {
@@ -465,13 +462,35 @@ export default Plugin.define({
       }
     });
 
-    await context.session.hook('experimental.idle', (event) => {
-      const state = sessions.get(event.sessionID);
+    const endTurn = (sessionID: string, stopped: boolean): void => {
+      const state = sessions.get(sessionID);
       if (state !== undefined) {
-        state.idle = true;
-        state.calls.clear();
+        state.ended = true;
+        if (stopped) {
+          state.calls.clear();
+        }
       }
+    };
+
+    await context.session.hook('experimental.idle', (event) => {
+      endTurn(event.sessionID, true);
     });
+
+    // The idle hook does not run after an interruption or a failure, and no tool hook runs after a plain rejection.
+    // If the event stream fails, a turn still ends at idle and after a failed call that was left to the user.
+    const watch = async (): Promise<void> => {
+      const types = ['permission.replied', 'session.execution.interrupted', 'session.execution.failed'] as const;
+      for await (const event of context.event.subscribe({ types })) {
+        if (event.type === 'permission.replied') {
+          if (event.data.reply === 'reject') {
+            endTurn(event.data.sessionID, false);
+          }
+        } else {
+          endTurn(event.data.sessionID, true);
+        }
+      }
+    };
+    void watch().catch(() => undefined);
 
     await context.tool.hook('execute.before', (event) => {
       const { id, messageID, tool, codemode, input } = event;
@@ -488,8 +507,9 @@ export default Plugin.define({
       const wasLeft = state.left.some(
         (source) => source.id === event.id || (event.codemode && source.messageID === event.messageID),
       );
+      // A rejection with feedback and a tool failure after the user approved the call both end with an error.
       if (event.status === 'error' && wasLeft) {
-        state.refused = true;
+        state.ended = true;
       }
     });
 
@@ -551,20 +571,33 @@ export default Plugin.define({
       const current = state.messages.filter(isCurrent).map(({ text }) => text);
       const earlier = state.messages.filter((message) => !isCurrent(message)).map(({ text }) => text);
       // A message that arrives may withdraw the request, and the end of the turn ends it.
-      const changed = (): boolean => state.idle || state.turn !== turn || state.messages.length !== count;
-      if (state.idle) {
-        return keep('the session was idle and has no new message');
+      const changed = (): boolean => state.ended || state.turn !== turn || state.messages.length !== count;
+      if (state.ended) {
+        return keep('the turn ended and the user sent no new message');
       }
       if (described === undefined) {
         return keep('no running tool call matches the request');
       }
       if (described.shellText.some((text) => MAYBE_PUSH.test(text))) {
-        return keep('a Git push in a form that is never approved');
+        return keep('a command that may be a Git push in a form that is never approved');
+      }
+      // A script can catch a rejection and go on before the reply is known here.
+      if (state.left.some(({ id }) => id === event.source?.id)) {
+        return keep('an earlier request of this call was left to the user');
       }
       if (current.length === 0) {
         return keep('no typed message in the current turn');
       }
+      if (Date.now() - arrival > TIMEOUT_MS) {
+        return keep('the judgments before this one took too long');
+      }
+      if (state.judgments.length >= MAX_JUDGMENTS_PER_TURN) {
+        return keep('the limit of judgments in one turn');
+      }
       const key = toJson(described.action);
+      if (state.judgments.some((judgment) => judgment.key === key)) {
+        return keep('the same action was already judged in this turn');
+      }
       const session = await withTimeout(context.session.get({ sessionID: event.sessionID }));
       if (session.parentID !== undefined) {
         // An agent writes the prompt of a child session, so its text is not the user's request.
@@ -573,21 +606,8 @@ export default Plugin.define({
       if (isMaintenance(session)) {
         return keep('the memory maintenance session');
       }
-      // Read after the waits, because other judgments of the turn finish in between.
       if (changed()) {
         return keep('a message arrived or the turn ended before the judgment');
-      }
-      if (state.refused) {
-        return keep('a call that was left to the user failed or was rejected in this turn');
-      }
-      if (state.judgments.length >= MAX_JUDGMENTS_PER_TURN) {
-        return keep('the limit of judgments in one turn');
-      }
-      if (state.judgments.some((judgment) => judgment.key === key)) {
-        return keep('the same action was already judged in this turn');
-      }
-      if (Date.now() - arrival > TIMEOUT_MS) {
-        return keep('the judgments before this one took too long');
       }
       const judged = state.judgments.map(({ summary, approved }) => ({ action: summary, approved }));
       const verdict = await ask(
@@ -597,16 +617,12 @@ export default Plugin.define({
         // Too long to judge. It is not listed for later judgments, which would then be too long as well.
         return verdict;
       }
-      const withdrawn = changed() || state.refused;
+      const withdrawn = changed();
       if (state.turn === turn) {
         state.judgments.push({ key, summary: described.summary, approved: verdict.approved && !withdrawn });
       }
       return verdict.approved && withdrawn
-        ? {
-            ...verdict,
-            approved: false,
-            reason: 'a message arrived, the turn ended, or a call failed during the judgment',
-          }
+        ? { ...verdict, approved: false, reason: 'a message arrived or the turn ended during the judgment' }
         : verdict;
     };
 
@@ -632,7 +648,7 @@ export default Plugin.define({
       }
       if (verdict.approved) {
         event.effect = 'allow';
-      } else if (event.source !== undefined && !state.refused) {
+      } else if (event.source !== undefined) {
         state.left.push({ id: event.source.id, messageID: event.source.messageID });
       }
       record({

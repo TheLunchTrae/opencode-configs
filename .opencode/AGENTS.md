@@ -350,20 +350,24 @@ Any push, also one that the user approves by hand or that a child session runs, 
 Later push judgments see used messages only as limits.
 Shell text with `git` before `push` that the push pattern does not know, such as `sudo git push` or `Git push`,
 always asks, so no push reaches the judgment for other actions.
+This also catches other commands with those two words, such as `git stash push`.
 
 For any other action the model must see the whole tool call, which the agent wrote,
 so its instructions tell it to treat that text as data. This path has fewer limits in code:
 
 - Only typed messages of the current turn can request an action. Earlier messages only set limits.
-  A turn starts with the first message after the session went idle, and with each prompt that the user did not type.
-  Nothing is approved between the `experimental.idle` hook and the next message,
-  also when background work or an agent wakes the session.
-  The hook does not run after an interruption, so the next message then joins the interrupted turn.
+  A turn starts with the first message after the turn before it ended, and with each prompt that the user did not type.
+- A turn ends when the session goes idle, is interrupted, or fails, and when the user rejects a request.
+  Nothing is approved from then until the next message, also when background work or an agent wakes the session.
+  The `experimental.idle` hook reports idle. It does not run after an interruption or a failure,
+  and no tool hook runs after a rejection without feedback, so the plugin also reads those three from the event stream.
+  A call that was left to the user and ends with an error ends the turn as well.
+  A rejection with feedback is such an error. So is a tool failure, such as a missing file, after the user approved.
+- After one request of a call was left to the user, later requests of that call ask.
+  A script can catch a rejection and try another way before the reply reaches the plugin.
 - Judgments of one session run one at a time, and the model sees the actions that it judged earlier in the turn.
 - The same action is judged once in a turn, and a turn has at most 20 judgments.
   Only identical actions count as the same.
-- After a call that was left to the user ends with an error, nothing more is approved in the turn.
-  A rejection is such an error. So is a tool failure, such as a missing file, after the user approved the call.
 - A permission request names its tool call. A Code Mode request names the script instead.
   A script can also read and write files itself, and such a request looks the same as one from its tool calls.
   The model therefore judges the script, and the same request of one script is judged once.
@@ -379,7 +383,6 @@ writes, are part of the user's message. Only the model's instructions separate s
 Undoing a message does not remove it.
 The plugin does not see answers to the `question` tool or a plain `/goal`,
 and the model does not see what the agent said, so a bare "yes" requests nothing.
-A script that catches a rejection of its own file access hides that rejection from the plugin.
 An agent that calls the OpenCode server directly from the shell is not detected.
 Git configuration, such as `remote.<name>.push` or `push.followTags`, can change what a plain push does.
 The `model` option of its `opencode.jsonc` entry sets the model. Without the option, the plugin does nothing.

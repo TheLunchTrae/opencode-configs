@@ -52,7 +52,17 @@ const setup = async (
   metadata?: Record<string, unknown>,
 ) => {
   const requests: GenerateInput[] = [];
+  // Server events reach the plugin through a stream, so `emit` gives the plugin time to read each one.
+  const events = { resolve: (_event: unknown): void => undefined };
+  const subscribe = async function* () {
+    for (;;) {
+      yield await new Promise((resolve) => {
+        events.resolve = resolve;
+      });
+    }
+  };
   const { run } = await setupPlugin(plugin, directory, {
+    event: { subscribe },
     options: { model: 'provider/vendor/small', ...options },
     session: {
       get: async ({ sessionID }: { sessionID: string }) => ({
@@ -108,6 +118,11 @@ const setup = async (
       run('session.prompt', { sessionID, prompt: { text }, metadata }),
     /** Ends the turn of a session. */
     idle: (sessionID = 'session') => run('session.experimental.idle', { sessionID, background: [] }),
+    /** Sends a server event about the session, such as the user's reply to a permission prompt. */
+    emit: async (type: string, data: Record<string, unknown> = {}) => {
+      events.resolve({ type, data: { sessionID: 'session', ...data } });
+      await sleep(1);
+    },
   };
 };
 
@@ -646,19 +661,54 @@ describe('auto-approval plugin', () => {
       assert.equal(requests.length, 0);
     });
 
-    it('approves nothing more in a turn after a call that was left to the user fails', async () => {
+    it('ends the turn when a call that was left to the user fails', async () => {
       const answers = ['no', 'yes', 'yes'];
-      const { say, idle, shell, requests } = await setup(() => Promise.resolve({ text: answers.shift() ?? 'no' }));
+      const { say, shell, requests } = await setup(() => Promise.resolve({ text: answers.shift() ?? 'no' }));
       await say('Remove the notes.');
-      // A call that the user rejects ends with an error.
+      // A call that the user rejects with feedback ends with an error.
       assert.equal(await shell('rm -f notes.txt', { status: 'error' }), 'ask');
       assert.equal(await shell('find . -name notes.txt -delete'), 'ask');
       assert.equal(requests.length, 1);
-      await idle();
       await say('Remove them with find.');
       assert.equal(await shell('find . -name notes.txt -delete'), 'allow');
-      // A failure of a call that the model approved does not end the approvals.
+      assert.match(requests[1].prompt, /still apply:\n\["Remove the notes\."\]\n/);
+      // A failure of a call that the model approved does not end the turn.
       assert.equal(await shell('rm -f other.txt', { status: 'error' }), 'allow');
+    });
+
+    it('ends the turn when the user rejects a request, interrupts the session, or the session fails', async () => {
+      const events: [string, Record<string, unknown>][] = [
+        ['permission.replied', { reply: 'reject' }],
+        ['session.execution.interrupted', { reason: 'user' }],
+        ['session.execution.failed', {}],
+      ];
+      for (const [type, data] of events) {
+        const { say, emit, shell, requests } = await setup();
+        await say('Open a PR.');
+        await emit(type, data);
+        assert.equal(await shell(create), 'ask', type);
+        assert.equal(requests.length, 0, type);
+        await say('Open it now.');
+        assert.equal(await shell(create), 'allow', type);
+      }
+      const { say, emit, shell } = await setup();
+      await say('Open a PR.');
+      await emit('permission.replied', { reply: 'once' });
+      await emit('permission.replied', { reply: 'reject', sessionID: 'other' });
+      assert.equal(await shell(create), 'allow');
+    });
+
+    it('approves no later request of a call after one of its requests was left to the user', async () => {
+      const answers = ['no', 'yes'];
+      const { say, begin, shell, requests } = await setup(() => Promise.resolve({ text: answers.shift() ?? 'no' }));
+      await say('Remove the notes.');
+      // A script can catch the rejection of one call and try another way at once.
+      const script = await begin({ tool: 'execute', input: { code: 'script' } });
+      const inner = { script: script.id, messageID: script.messageID };
+      assert.equal(await shell('rm -f notes.txt', inner), 'ask');
+      assert.equal(await shell('find . -name notes.txt -delete', inner), 'ask');
+      assert.equal(requests.length, 1);
+      assert.equal(await shell('find . -name notes.txt -delete'), 'allow');
     });
 
     it('judges parallel actions one at a time, so each sees the outcomes before it', async () => {
