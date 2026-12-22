@@ -486,6 +486,14 @@ export default Plugin.define({
       endTurn(event.sessionID, true);
     });
 
+    const endOtherTurns = (sessionID: string): void => {
+      for (const other of sessions.keys()) {
+        if (other !== sessionID) {
+          endTurn(other, false);
+        }
+      }
+    };
+
     /**
      * Ends the turns of the sessions that a session works for: its parents, and the sessions that sent it a prompt.
      * The user may reject a request of the session, and a script of those sessions can go on before that reply is
@@ -506,11 +514,7 @@ export default Plugin.define({
           }
         }
       } catch {
-        for (const other of sessions.keys()) {
-          if (other !== sessionID) {
-            endTurn(other, false);
-          }
-        }
+        endOtherTurns(sessionID);
       }
     };
 
@@ -718,6 +722,11 @@ export default Plugin.define({
           state.left.push({ id: event.source.id, messageID: event.source.messageID });
         }
         await endLinkedTurns(event.sessionID);
+        // Without a typed message, something other than the user started this work, such as an automation, and the
+        // session that set it up is not always known. It can go on after the user rejects this request.
+        if (!state.messages.some((message) => message.typed && message.turn === state.turn)) {
+          endOtherTurns(event.sessionID);
+        }
       }
       record({
         session: event.sessionID,

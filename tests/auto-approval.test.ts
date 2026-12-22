@@ -748,6 +748,23 @@ describe('auto-approval plugin', () => {
       assert.equal(requests.length, 0);
     });
 
+    it('ends the turn of every other session when a session that the user did not prompt has to ask', async () => {
+      const { say, shell, requests } = await setup();
+      await say('Remove the notes.');
+      await say('Remove the notes.', { sessionID: 'mine' });
+      // An automation can prompt a session without any link to the session that set it up.
+      assert.equal(await shell('rm -f notes.txt', { sessionID: 'automated' }), 'ask');
+      assert.equal(await shell('find . -name notes.txt -delete'), 'ask');
+      assert.equal(requests.length, 0);
+      // A request that the user's own session leaves to them ends no other turn.
+      const answers = ['no', 'yes'];
+      const own = await setup(() => Promise.resolve({ text: answers.shift() ?? 'no' }));
+      await own.say('Open a PR.');
+      await own.say('Remove the notes.', { sessionID: 'mine' });
+      assert.equal(await own.shell('rm -f notes.txt', { sessionID: 'mine' }), 'ask');
+      assert.equal(await own.shell(create), 'allow');
+    });
+
     it('needs a new request for a push after the user interrupts or rejects', async () => {
       for (const [type, data] of [
         ['session.execution.interrupted', { reason: 'user' }],
