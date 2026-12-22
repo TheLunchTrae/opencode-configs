@@ -84,6 +84,8 @@ const TIMEOUT_MS = 15_000;
 const MAX_HISTORY_LENGTH = 100_000;
 // Bounds what a misled model can approve, and what a looping agent can spend, before the user sends another message.
 const MAX_JUDGMENTS_PER_TURN = 20;
+// The wait before the event stream is read again after it ends or fails.
+const EVENT_RETRY_MS = 5000;
 // A larger log file is moved aside as `<name>.old`, which replaces the previous one.
 const MAX_LOG_BYTES = 5_000_000;
 // The tool that runs a Code Mode script. Permission requests of the script's calls name the script as their source.
@@ -476,21 +478,63 @@ export default Plugin.define({
       endTurn(event.sessionID, true);
     });
 
+    /** Ends the turn after a server event that no hook reports. */
+    const onEvent = (event: unknown): void => {
+      if (!isRecord(event) || !isRecord(event.data) || typeof event.data.sessionID !== 'string') {
+        return;
+      }
+      const { sessionID, reply } = event.data;
+      if (event.type === 'permission.replied' && reply !== 'reject') {
+        return;
+      }
+      endTurn(sessionID, event.type !== 'permission.replied');
+      // A push that was requested before the user stopped the work needs a new request.
+      markUsed(sessionID);
+    };
+
     // The idle hook does not run after an interruption or a failure, and no tool hook runs after a plain rejection.
-    // If the event stream fails, a turn still ends at idle and after a failed call that was left to the user.
-    const watch = async (): Promise<void> => {
+    // While the event stream is down, a turn still ends at idle and after a failed call that was left to the user.
+    const watch = async (): Promise<never> => {
       const types = ['permission.replied', 'session.execution.interrupted', 'session.execution.failed'] as const;
-      for await (const event of context.event.subscribe({ types })) {
-        if (event.type === 'permission.replied') {
-          if (event.data.reply === 'reject') {
-            endTurn(event.data.sessionID, false);
+      for (let lost = false; ;) {
+        try {
+          for await (const event of context.event.subscribe({ types })) {
+            lost = false;
+            onEvent(event);
           }
-        } else {
-          endTurn(event.data.sessionID, true);
+        } catch {
+          // Read again below.
         }
+        if (!lost) {
+          record({ kind: 'events', reason: 'the event stream ended, so rejections and interruptions can be missed' });
+        }
+        lost = true;
+        await new Promise((resolve) => {
+          setTimeout(resolve, EVENT_RETRY_MS).unref();
+        });
       }
     };
-    void watch().catch(() => undefined);
+    watch().catch(() => undefined);
+
+    const parents = new Map<string, string | undefined>();
+
+    /**
+     * Ends the turns of the sessions above a child session. The user may reject the child's request, and a script of
+     * the parent that waits for the child can go on before that reply is known here.
+     */
+    const endAncestorTurns = async (sessionID: string): Promise<void> => {
+      for (let child = sessionID, depth = 0; depth < 10; depth++) {
+        if (!parents.has(child)) {
+          parents.set(child, (await withTimeout(context.session.get({ sessionID: child }))).parentID);
+        }
+        const parent = parents.get(child);
+        if (parent === undefined) {
+          return;
+        }
+        endTurn(parent, false);
+        child = parent;
+      }
+    };
 
     await context.tool.hook('execute.before', (event) => {
       const { id, messageID, tool, codemode, input } = event;
@@ -582,7 +626,8 @@ export default Plugin.define({
         return keep('a command that may be a Git push in a form that is never approved');
       }
       // A script can catch a rejection and go on before the reply is known here.
-      if (state.left.some(({ id }) => id === event.source?.id)) {
+      const { source } = event;
+      if (state.left.some(({ id, messageID }) => id === source?.id && messageID === source.messageID)) {
         return keep('an earlier request of this call was left to the user');
       }
       if (current.length === 0) {
@@ -648,8 +693,12 @@ export default Plugin.define({
       }
       if (verdict.approved) {
         event.effect = 'allow';
-      } else if (event.source !== undefined) {
-        state.left.push({ id: event.source.id, messageID: event.source.messageID });
+      } else {
+        if (event.source !== undefined) {
+          state.left.push({ id: event.source.id, messageID: event.source.messageID });
+        }
+        // Without the parent, the request is still left to the user in its own session.
+        await endAncestorTurns(event.sessionID).catch(() => undefined);
       }
       record({
         session: event.sessionID,

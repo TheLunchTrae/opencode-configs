@@ -50,11 +50,17 @@ const setup = async (
   parentOf: (sessionID: string) => string | undefined = () => undefined,
   options: Record<string, unknown> = {},
   metadata?: Record<string, unknown>,
+  // How often the event stream fails before it works.
+  streamFailures = 0,
 ) => {
   const requests: GenerateInput[] = [];
   // Server events reach the plugin through a stream, so `emit` gives the plugin time to read each one.
   const events = { resolve: (_event: unknown): void => undefined };
+  let failures = streamFailures;
   const subscribe = async function* () {
+    if (failures-- > 0) {
+      throw new Error('stream lost');
+    }
     for (;;) {
       yield await new Promise((resolve) => {
         events.resolve = resolve;
@@ -121,7 +127,7 @@ const setup = async (
     /** Sends a server event about the session, such as the user's reply to a permission prompt. */
     emit: async (type: string, data: Record<string, unknown> = {}) => {
       events.resolve({ type, data: { sessionID: 'session', ...data } });
-      await sleep(1);
+      await new Promise(setImmediate);
     },
   };
 };
@@ -696,6 +702,53 @@ describe('auto-approval plugin', () => {
       await emit('permission.replied', { reply: 'once' });
       await emit('permission.replied', { reply: 'reject', sessionID: 'other' });
       assert.equal(await shell(create), 'allow');
+    });
+
+    it('ends the turn of the parent when a request of a child session is left to the user', async () => {
+      const parentOf = (sessionID: string) => ({ child: 'session', grandchild: 'child' })[sessionID];
+      const { say, shell, requests } = await setup('yes', parentOf);
+      await say('Remove the notes.');
+      // The user may reject the request of the child, and the parent can go on at once.
+      assert.equal(await shell('rm -f notes.txt', { sessionID: 'grandchild' }), 'ask');
+      assert.equal(await shell('find . -name notes.txt -delete'), 'ask');
+      assert.equal(requests.length, 0);
+      await say('Remove them with find.');
+      assert.equal(await shell('find . -name notes.txt -delete'), 'allow');
+    });
+
+    it('needs a new request for a push after the user interrupts or rejects', async () => {
+      for (const [type, data] of [
+        ['session.execution.interrupted', { reason: 'user' }],
+        ['permission.replied', { reply: 'reject' }],
+      ] as const) {
+        const { say, emit, shell, requests } = await setup();
+        await say('commit/push');
+        await emit(type, data);
+        assert.equal(await shell('git push'), 'ask', type);
+        assert.equal(requests.length, 0, type);
+      }
+    });
+
+    it('ignores events that it cannot read', async () => {
+      const { say, emit, shell } = await setup();
+      await say('Open a PR.');
+      await emit('permission.replied', { reply: 'reject', sessionID: 7 });
+      await emit('session.execution.failed', { sessionID: undefined });
+      assert.equal(await shell(create), 'allow');
+    });
+
+    it('reads the event stream again after it fails', async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const { say, emit, shell, requests } = await setup('yes', undefined, {}, undefined, 1);
+      await say('Open a PR and an issue.');
+      // The stream is down, so this rejection is missed.
+      await emit('permission.replied', { reply: 'reject' });
+      assert.equal(await shell(create), 'allow');
+      t.mock.timers.tick(5000);
+      await new Promise(setImmediate);
+      await emit('permission.replied', { reply: 'reject' });
+      assert.equal(await shell('gh issue create --fill'), 'ask');
+      assert.equal(requests.length, 1);
     });
 
     it('approves no later request of a call after one of its requests was left to the user', async () => {

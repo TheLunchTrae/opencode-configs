@@ -361,10 +361,15 @@ so its instructions tell it to treat that text as data. This path has fewer limi
   Nothing is approved from then until the next message, also when background work or an agent wakes the session.
   The `experimental.idle` hook reports idle. It does not run after an interruption or a failure,
   and no tool hook runs after a rejection without feedback, so the plugin also reads those three from the event stream.
+  The plugin reads the stream again after it ends or fails, and the log notes the loss.
+  A rejection or an interruption also uses up the messages for a push.
+  A message that the user sends just before they interrupt belongs to the turn that the interruption ends.
   A call that was left to the user and ends with an error ends the turn as well.
   A rejection with feedback is such an error. So is a tool failure, such as a missing file, after the user approved.
 - After one request of a call was left to the user, later requests of that call ask.
   A script can catch a rejection and try another way before the reply reaches the plugin.
+- A request of a child session that is left to the user ends the turn of every session above it,
+  because a script of the parent can wait for the child and go on after the user rejects that request.
 - Judgments of one session run one at a time, and the model sees the actions that it judged earlier in the turn.
 - The same action is judged once in a turn, and a turn has at most 20 judgments.
   Only identical actions count as the same.
@@ -393,6 +398,8 @@ Give an absolute path or one that starts with `~/`.
 The file holds the user's messages and whole tool calls, which can include file contents and secrets in commands.
 Above 5 MB the file moves to `<name>.old`.
 Native tests use the mock provider, so they do not show how well a real model judges messages.
+`tests/auto-approval-turns.native.ts` starts a server, because only a server sends the events for a rejection
+and an interruption. It fails when OpenCode changes those event names or their data.
 
 The `/inspect-config` and `/inspect-context` panels are TUI plugins
 in `plugins/effective-config/` and `plugins/context-inspector/`.
