@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -934,17 +934,55 @@ describe('auto-approval plugin', () => {
         assert.equal(requests.length, 5);
       });
 
-      it('covers only the exact folder when it holds the project', async () => {
-        const { access, requests } = await startScript();
+      it('covers only the exact folder when it is broad', async () => {
         const parent = join(directory, '..');
-        assert.equal(await access(join(parent, '*')), 'allow');
-        assert.equal(await access(join(parent, '*')), 'allow');
-        assert.equal(requests.length, 1);
-        assert.equal(await access(join(parent, 'other', '*')), 'allow');
+        const windowsHome = homedir().replaceAll('/', '\\');
+        for (const folder of ['', 'D:', parent, parent.toUpperCase(), homedir(), windowsHome, 'vm:/work/sibling']) {
+          const { access, requests } = await startScript();
+          assert.equal(await access(`${folder}/*`), 'allow');
+          assert.equal(await access(`${folder}/*`), 'allow');
+          assert.equal(requests.length, 1, folder);
+          assert.equal(await access(`${folder}/other/*`), 'allow');
+          assert.equal(requests.length, 2, folder);
+        }
+      });
+
+      it('covers only requests whose every folder is approved', async () => {
+        const answers = ['yes', 'no'];
+        const { access, requests } = await startScript(() => Promise.resolve({ text: answers.shift() ?? 'no' }));
+        assert.equal(await access('/work/sibling/*'), 'allow');
+        assert.equal(await access('/work/sibling/a/*', '/work/secret/*'), 'ask');
         assert.equal(requests.length, 2);
-        assert.equal(await access('/*'), 'allow');
-        assert.equal(await access('/etc/*'), 'allow');
-        assert.equal(requests.length, 4);
+        // A request of the call was left to the user, so the approval ends.
+        assert.equal(await access('/work/sibling/*'), 'ask');
+        assert.equal(requests.length, 2);
+      });
+
+      it('covers only the call that asked', async () => {
+        const { access, act, script, requests } = await startScript();
+        assert.equal(await access('/work/sibling/*'), 'allow');
+        const read = {
+          tool: 'read',
+          input: { path: 'a' },
+          action: 'external_directory',
+          resources: ['/work/sibling/*'],
+        };
+        assert.equal(await act({ ...read, id: 'other', messageID: script.messageID }), 'allow');
+        assert.equal(requests.length, 2);
+        assert.equal(await act({ ...read, id: script.id, messageID: 'other' }), 'allow');
+        assert.equal(requests.length, 3);
+      });
+
+      it('is judged again for the same call later in the turn', async () => {
+        const { say, act, requests } = await setup();
+        await say('Run the tests in ../sibling until they pass.');
+        const input = { command: 'npm test', workdir: '../sibling' };
+        for (const count of [1, 2]) {
+          const call = { tool: 'shell', input, action: 'external_directory', resources: ['/work/sibling/*'] };
+          assert.equal(await act(call), 'allow');
+          assert.equal(requests.length, count);
+        }
+        assert.equal(requests[1].prompt, requests[0].prompt);
       });
 
       it('covers no other action of the script', async () => {
@@ -953,9 +991,10 @@ describe('auto-approval plugin', () => {
           Promise.resolve({ text: answers.shift() ?? 'no' }),
         );
         assert.equal(await access('/work/sibling/*'), 'allow');
-        const command = 'rm -r ../sibling';
         const inner = { script: script.id, messageID: script.messageID };
-        assert.equal(await act({ ...inner, tool: 'shell', input: { command }, resources: [command] }), 'ask');
+        const edit = { tool: 'edit', input: { path: '../sibling/a.txt' }, resources: ['/work/sibling/a.txt'] };
+        assert.equal(await act({ ...inner, ...edit }), 'ask');
+        assert.doesNotMatch(requests[1].prompt, /also covers the folders inside it/);
         assert.equal(requests.length, 2);
       });
 

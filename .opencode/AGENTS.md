@@ -390,14 +390,15 @@ so its instructions tell it to treat that text as data. This path has fewer limi
   Only identical actions count as the same.
 - `external_directory` requests ask for access to a folder, not for one action, so their rules differ.
   An approval holds for the rest of the call that asked, and covers the folder and the folders inside it.
-  A folder that holds the project, such as the home folder, covers only itself,
-  because the request for `../notes.txt` names the whole parent folder.
+  The request for `../notes.txt` names the whole parent folder.
+  So a root, a folder that holds the project or the home folder, and a path on another machine cover only themselves.
   A new message ends the approval, and the call is judged again.
+  Approved access is not used up: a later call is judged even when it is the same, such as a second test run,
+  and the model is not told about the earlier approval.
   A turn has at most 100 of these judgments, because work in another repository takes many calls.
-  Later judgments are not told about the approved access of a script. Without the script it looks like a repeat.
 - A permission request names its tool call. A Code Mode request names the script instead.
   A script can also read and write files itself, and such a request looks the same as one from its tool calls.
-  The model therefore judges the script, and a request that it repeats asks, except for access to a folder.
+  The model therefore judges the script, and a repeated request of one script asks, except for access to a folder.
   A shell request also shows the script's running shell call that contains its resources,
   and asks when no call or several different calls do.
 - A request without a known running call asks.

@@ -44,8 +44,7 @@ interface ToolCall {
 interface Judgment {
   // Identifies the action. The same action is judged once in a turn.
   readonly key: string;
-  // What later judgments of the turn are told about this action. Approved folder access of a script has none: without
-  // the script it would look like a repeat of the next access.
+  // What later judgments of the turn are told about this action.
   readonly summary: unknown;
   readonly permission: string;
   readonly approved: boolean;
@@ -57,7 +56,6 @@ interface FolderAccess {
   readonly source: { readonly messageID: string; readonly id: string };
   readonly messageCount: number;
   readonly resources: readonly string[];
-  // Folder paths whose subfolders are covered as well.
   readonly prefixes: readonly string[];
 }
 
@@ -282,21 +280,25 @@ Reply with one word: yes or no.`;
 const FOLDER_NOTE = `
 This request is for access to a folder outside the project, and an approval also covers the folders inside it for the
 rest of this call. Every operation of the call that reaches any of them must be covered by what the user asked.
-Naming a folder, or a repository, project, or file in it, as something to read, compare with, or work on asks for
-access to it. It asks for changes there only if they want changes there.
+Naming a folder, repository, or project as something to read, compare with, or work on asks for access to it. Naming
+one file asks for that file, not for the rest of its folder. Changes are covered only if they want changes there.
 `;
 
 const unify = (path: string): string => path.replaceAll('\\', '/').toLowerCase();
 
 /**
- * Folder paths of `resources` whose subfolders an approval covers. A folder that holds the project, such as the home
- * folder, is too broad for that: the request for `../notes.txt` names it as well.
+ * Folder paths of `resources` whose subfolders an approval covers. A request for one file names its whole folder, so a
+ * root, a folder that holds the project or the home folder, and a path on another machine cover only themselves.
  */
-const folderPrefixes = (resources: readonly string[], project: string): string[] =>
-  resources
+const folderPrefixes = (resources: readonly string[], project: string): string[] => {
+  const isBroad = (folder: string): boolean =>
+    /^(?:[a-z]:)?\/$|^[^/]{2,}:/.test(folder) ||
+    [project, homedir()].some((path) => unify(`${path}/`).startsWith(folder));
+  return resources
     .filter((resource) => /[/\\]\*$/.test(resource))
     .map((resource) => resource.slice(0, -1))
-    .filter((folder) => !unify(`${project}/`).startsWith(unify(folder)));
+    .filter((folder) => !isBroad(unify(folder)));
+};
 
 const isCovered = (resource: string, { resources, prefixes }: FolderAccess): boolean =>
   resources.includes(resource) ||
@@ -741,13 +743,12 @@ export default Plugin.define({
         return keep('no typed message in the current turn');
       }
       const isAccess = event.action === FOLDER_ACCESS;
-      const isScript = sourceCall(state, event)?.tool === CODE_MODE_TOOL;
       const granted = state.judgments
         .map(({ access }) => access)
-        .filter((access) => access?.source.id === source?.id && access?.source.messageID === source?.messageID)
-        .filter((access) => access !== undefined);
-      const isGranted = (resource: string): boolean =>
-        granted.some((access) => access.messageCount === count && isCovered(resource, access));
+        .filter((access) => access !== undefined)
+        .filter(({ source: { id, messageID } }) => id === source?.id && messageID === source.messageID)
+        .filter(({ messageCount }) => messageCount === count);
+      const isGranted = (resource: string): boolean => granted.some((access) => isCovered(resource, access));
       if (isAccess && event.resources.length > 0 && event.resources.every(isGranted)) {
         return { approved: true, reason: 'access that was approved for this call' };
       }
@@ -758,11 +759,10 @@ export default Plugin.define({
       if (state.judgments.filter(({ permission }) => (permission === FOLDER_ACCESS) === isAccess).length >= limit) {
         return keep('the limit of judgments in one turn');
       }
+      // Approved access is not used up, so the same access can be judged again and is no repeat for the model.
+      const actions = state.judgments.filter(({ access }) => access === undefined);
       const key = toJson(described.action);
-      // Access that this call already has is judged again after a new message, which may withdraw it.
-      const isRepeat = ({ key: judged, access }: Judgment): boolean =>
-        judged === key && (access === undefined || !granted.includes(access));
-      if (state.judgments.some(isRepeat)) {
+      if (actions.some((judgment) => judgment.key === key)) {
         return keep('the same action was already judged in this turn');
       }
       const session = await withTimeout(context.session.get({ sessionID: event.sessionID }));
@@ -776,9 +776,7 @@ export default Plugin.define({
       if (changed()) {
         return keep('a message arrived or the turn ended before the judgment');
       }
-      const judged = state.judgments
-        .filter(({ summary }) => summary !== undefined)
-        .map(({ summary, approved }) => ({ action: summary, approved }));
+      const judged = actions.map(({ summary, approved }) => ({ action: summary, approved }));
       const project = session.location.directory;
       const verdict = await ask(
         buildActionPrompt(earlier, current, judged, described.action, project, isAccess ? FOLDER_NOTE : ''),
@@ -795,8 +793,7 @@ export default Plugin.define({
           approved && isAccess && source !== undefined
             ? { source, messageCount: count, resources, prefixes: folderPrefixes(resources, project) }
             : undefined;
-        const summary = access !== undefined && isScript ? undefined : described.summary;
-        state.judgments.push({ key, summary, permission: event.action, approved, access });
+        state.judgments.push({ key, summary: described.summary, permission: event.action, approved, access });
       }
       return verdict.approved && withdrawn
         ? { ...verdict, approved: false, reason: 'a message arrived or the turn ended during the judgment' }
