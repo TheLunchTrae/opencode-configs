@@ -47,3 +47,18 @@ test('a requested action from a Code Mode script runs without a prompt', async (
   assert.ok(!kept());
   assert.match(judged()[0], /rm -f old\.txt/);
 });
+
+test('a file request that a Code Mode script raises itself shows the model the script', async (t) => {
+  const code = [
+    "const wait = tools.shell({ command: 'sleep 2', description: 'Wait' });",
+    "await Bun.write('../written.txt', 'Text');",
+    'return await wait;',
+  ].join('\n');
+  const { provider, run, judged } = await approvalFixture(t, 'yes', [{ name: 'execute', input: { code } }], {
+    codeMode: true,
+  });
+  assertToolRan(await run('Write ../written.txt.'), provider.toolOffered());
+  assert.equal(judged().length, 1);
+  assert.match(judged()[0], /Bun\.write/);
+  assert.match(judged()[0], /external_directory/);
+});

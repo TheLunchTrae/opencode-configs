@@ -330,6 +330,7 @@ only an `ask` can change, and only to `allow`. Deny rules run before the hook, s
 An error, a timeout, an unclear answer, or a message that arrives during a judgment keeps the prompt.
 Agents write the prompts of child sessions, and with Code Mode they can prompt any session.
 Both reach the `prompt` hook. Child sessions always ask, and prompts with `sessionOrigin` metadata are ignored.
+OpenCode writes the prompt of the memory maintenance session from stored conversations, so that session always asks.
 Prompts with other metadata can set limits but cannot request an action.
 Do not shorten the history: a cut could remove an instruction not to act. Above the size limit the action asks.
 
@@ -339,7 +340,7 @@ Do not send the rest of the shell call: an agent writes commit messages and othe
 Only one plain push of the current branch or `HEAD` from the session directory can be approved,
 with commit and output commands around it.
 Forced, deleting, mirroring, tag, `src:dst`, URL, and hook-skipping pushes always ask,
-and so does a push combined with any other command. Pushes never reach the judgment for other actions.
+and so does a push combined with any other command.
 Permission resources leave out `export`, literal `cd` targets, and the `workdir` argument,
 so the plugin takes the full shell call from `execute.before`
 and asks when the resources do not cover all of it.
@@ -347,33 +348,47 @@ They also list commands inside substitutions,
 so the push must be listed once and outside the other commands.
 Any push, also one that the user approves by hand or that a child session runs, uses up the messages before it.
 Later push judgments see used messages only as limits.
+Shell text with `git` before `push` that the push pattern does not know, such as `sudo git push` or `Git push`,
+always asks, so no push reaches the judgment for other actions.
 
 For any other action the model must see the whole tool call, which the agent wrote,
 so its instructions tell it to treat that text as data. This path has fewer limits in code:
 
-- Only messages of the current turn can request an action. Earlier messages only set limits.
-  The `experimental.idle` hook ends a turn. It does not run after an interruption,
-  so the next message then joins the interrupted turn.
+- Only typed messages of the current turn can request an action. Earlier messages only set limits.
+  A turn starts with the first message after the session went idle, and with each prompt that the user did not type.
+  Nothing is approved between the `experimental.idle` hook and the next message,
+  also when background work or an agent wakes the session.
+  The hook does not run after an interruption, so the next message then joins the interrupted turn.
+- Judgments of one session run one at a time, and the model sees the actions that it judged earlier in the turn.
 - The same action is judged once in a turn, and a turn has at most 20 judgments.
-- The model also sees the actions that it judged earlier in the turn.
-- A permission request names its tool call. A Code Mode request names the script instead,
-  so the plugin picks the script's running call that fits the request and asks when several different calls fit.
+  Only identical actions count as the same.
+- After a call that was left to the user ends with an error, nothing more is approved in the turn.
+  A rejection is such an error. So is a tool failure, such as a missing file, after the user approved the call.
+- A permission request names its tool call. A Code Mode request names the script instead.
+  A script can also read and write files itself, and such a request looks the same as one from its tool calls.
+  The model therefore judges the script, and the same request of one script is judged once.
+  A shell request also shows the script's running shell call that contains its resources,
+  and asks when no call or several different calls do.
 - A request without a known running call asks.
 
 One call can raise several requests, such as `external_directory` and then `shell`. Each is judged.
 
 Messages are held in memory only, so a server restart or a fork drops them, including limits.
-Known limits: pasted text and the text of a custom command are part of the user's message,
-and only the model's instructions separate pasted text from their own words.
+Known limits: pasted text, the text of a custom command, and the text of an MCP prompt command, which a third party
+writes, are part of the user's message. Only the model's instructions separate such text from their own words.
 Undoing a message does not remove it.
 The plugin does not see answers to the `question` tool or a plain `/goal`,
 and the model does not see what the agent said, so a bare "yes" requests nothing.
+A script that catches a rejection of its own file access hides that rejection from the plugin.
 An agent that calls the OpenCode server directly from the shell is not detected.
 Git configuration, such as `remote.<name>.push` or `push.followTags`, can change what a plain push does.
 The `model` option of its `opencode.jsonc` entry sets the model. Without the option, the plugin does nothing.
 A malformed model fails the plugin at startup, which only the OpenCode log shows.
-The `log` option names a file that receives each request to the model and its answer as JSON lines.
-It holds the user's messages. Above 5 MB the file moves to `<name>.old`.
+The `log` option names a file that receives each decision about an action that would ask, as JSON lines:
+the reason, and the request to the model and its answer when the model was asked.
+Give an absolute path or one that starts with `~/`.
+The file holds the user's messages and whole tool calls, which can include file contents and secrets in commands.
+Above 5 MB the file moves to `<name>.old`.
 Native tests use the mock provider, so they do not show how well a real model judges messages.
 
 The `/inspect-config` and `/inspect-context` panels are TUI plugins
