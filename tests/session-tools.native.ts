@@ -8,10 +8,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { nativeBinary } from './native-host.ts';
 import { nativeFixture } from './native-session.ts';
 
-const panels = ['effective-config', 'context-inspector'];
-const commands = ['effective-config.open', 'context-inspector.open'];
+const panels = ['effective-config'];
+const commands = ['effective-config.open'];
 
-// Waits for the panel commands, opens /inspect-config, and records the reachable command IDs.
+// Waits for the panel command, opens /inspect-config, and records the reachable command IDs.
 const auditPlugin = `import { writeFileSync } from 'node:fs';
 export default {
   id: 'panel-audit',
@@ -31,7 +31,7 @@ export default {
 };
 `;
 
-test('native TUI loads the session inspection panels from plugin folders', { timeout: 120_000 }, async (t) => {
+test('native TUI loads the config inspection panel from its plugin folder', { timeout: 120_000 }, async (t) => {
   if (process.platform !== 'linux' || spawnSync('script', ['--version']).status !== 0) {
     t.skip('Native TUI smoke test requires Linux util-linux script');
     return;

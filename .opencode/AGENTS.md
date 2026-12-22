@@ -416,13 +416,11 @@ Native tests use the mock provider, so they do not show how well a real model ju
 `tests/auto-approval-turns.native.ts` starts a server, because only a server sends the events for a rejection
 and an interruption. It fails when OpenCode changes those event names or their data.
 
-The `/inspect-config` and `/inspect-context` panels are TUI plugins
-in `plugins/effective-config/` and `plugins/context-inspector/`.
-Their shared code is in `extensions/session-tools/` and `extensions/tui/`.
-Keep config/context views read-only and preserve evidence limits. Leave existing bookmark data untouched.
-The context inspector marks a record when the server lists its message in the current session context.
+The `/inspect-config` panel is a TUI plugin in `plugins/effective-config/`.
+Its shared code is in `extensions/session-tools/` and `extensions/tui/`.
+Keep the config view read-only and preserve evidence limits. Leave existing bookmark data untouched.
 The config panel shows request header names only, because a header name does not show if its value is a credential.
-Do not add workflow-stage tracking to these panels.
+Do not add workflow-stage tracking to this panel.
 
 ## Writing prompts
 

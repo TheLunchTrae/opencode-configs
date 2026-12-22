@@ -9,8 +9,6 @@ const requestTimeout = 15_000;
 export interface Snapshot {
   session: SessionInfo;
   entries: Entry[];
-  current: Set<string>;
-  limited: boolean;
 }
 
 export function currentSession(context: Context): string {
@@ -24,17 +22,11 @@ export function currentSession(context: Context): string {
 export async function snapshot(context: Context, sessionID: string): Promise<Snapshot> {
   const options = { signal: AbortSignal.timeout(requestTimeout) };
   try {
-    const [session, history, current] = await Promise.all([
+    const [session, history] = await Promise.all([
       context.client.session.get({ sessionID }, options),
       context.client.message.list({ sessionID, limit: historyLimit, order: 'desc' }, options),
-      context.client.session.context({ sessionID }, options),
     ]);
-    return {
-      session,
-      entries: history.data,
-      current: new Set(current.map((entry) => entry.id)),
-      limited: history.data.length >= historyLimit,
-    };
+    return { session, entries: history.data };
   } catch {
     throw new PanelError('Could not read this session. It may have been deleted or the server is unavailable.');
   }
@@ -82,7 +74,3 @@ export function ui(context: Context) {
 }
 
 export type { MenuItem };
-
-export function historyNote(value: Snapshot): string {
-  return value.limited ? `Recent ${historyLimit} messages; older evidence is not loaded.` : 'Loaded session history.';
-}
