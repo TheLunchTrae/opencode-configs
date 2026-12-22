@@ -67,7 +67,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   `gh api` asks again for `-X`, `--method`, `-f`, `-F`, and `--input`.
   The `-f` rule also matches `--field`, `--raw-field`, and `-f` inside a path such as `contents/my-feature.md`.
   A `-X GET` read and a GraphQL query with `-f` also ask.
-- `plugins/push-approval/` can approve a plain `git push` that would ask.
+- `plugins/auto-approval/` can approve an action that would ask, when the user's messages requested it.
   See "Plugin contracts" before you change the push rules.
 - Local Git work runs without approval:
   commits, amends, rebases, merges, stashes, branch and tag changes, and worktrees.
@@ -322,35 +322,58 @@ Keep its phrase list narrow to avoid false positives.
 `off` disables the guard, and any other value blocks only leaks.
 Comment detection is heuristic, not a parser.
 
-`plugins/push-approval/` answers the `git push` prompt for the user when their own messages asked for the push.
-Its permission `evaluate` hook sends the messages, the push, and the branch to a small model
-through `experimental.generate.text`.
-Do not send the rest of the shell call: an agent writes commit messages and other text in it.
+`plugins/auto-approval/` answers a permission prompt for the user when their own messages asked for the action.
+Its permission `evaluate` hook sends the messages and the action to a model through `experimental.generate.text`.
 Keep the judgment of the messages in that model, not in phrase lists.
 Keep the limits in code, because a model can be wrong or misled:
-only an `ask` can change, only to `allow`, and only for one plain push of the current branch or `HEAD`
-from the session directory, with commit and output commands around it.
-Forced, deleting, mirroring, tag, `src:dst`, URL, and hook-skipping pushes always ask.
+only an `ask` can change, and only to `allow`. Deny rules run before the hook, so the model never sees a denied action.
+An error, a timeout, an unclear answer, or a message that arrives during a judgment keeps the prompt.
+Agents write the prompts of child sessions, and with Code Mode they can prompt any session.
+Both reach the `prompt` hook. Child sessions always ask, and prompts with `sessionOrigin` metadata are ignored.
+Prompts with other metadata can set limits but cannot request an action.
+Do not shorten the history: a cut could remove an instruction not to act. Above the size limit the action asks.
+
+A `git push` has stricter limits than other actions.
+The model sees the messages, the push, and the branch.
+Do not send the rest of the shell call: an agent writes commit messages and other text in it.
+Only one plain push of the current branch or `HEAD` from the session directory can be approved,
+with commit and output commands around it.
+Forced, deleting, mirroring, tag, `src:dst`, URL, and hook-skipping pushes always ask,
+and so does a push combined with any other command. Pushes never reach the judgment for other actions.
 Permission resources leave out `export`, literal `cd` targets, and the `workdir` argument,
-so the plugin records the full shell call in `execute.before`
+so the plugin takes the full shell call from `execute.before`
 and asks when the resources do not cover all of it.
 They also list commands inside substitutions,
 so the push must be listed once and outside the other commands.
-Agents write the prompts of child sessions, and with Code Mode they can prompt any session.
-Both reach the `prompt` hook. Child sessions always ask, and prompts with `sessionOrigin` metadata are ignored.
-Prompts with other metadata can set limits but cannot request a push.
 Any push, also one that the user approves by hand or that a child session runs, uses up the messages before it.
-Later judgments see used messages only as limits. A message that arrives during a judgment keeps the prompt.
-Do not shorten the history: a cut could remove an instruction not to push. Above the size limit the push asks.
+Later push judgments see used messages only as limits.
+
+For any other action the model must see the whole tool call, which the agent wrote,
+so its instructions tell it to treat that text as data. This path has fewer limits in code:
+
+- Only messages of the current turn can request an action. Earlier messages only set limits.
+  The `experimental.idle` hook ends a turn. It does not run after an interruption,
+  so the next message then joins the interrupted turn.
+- The same action is judged once in a turn, and a turn has at most 20 judgments.
+- The model also sees the actions that it judged earlier in the turn.
+- A permission request names its tool call. A Code Mode request names the script instead,
+  so the plugin picks the script's running call that fits the request and asks when several different calls fit.
+- A request without a known running call asks.
+
+One call can raise several requests, such as `external_directory` and then `shell`. Each is judged.
+
 Messages are held in memory only, so a server restart or a fork drops them, including limits.
 Known limits: pasted text and the text of a custom command are part of the user's message,
 and only the model's instructions separate pasted text from their own words.
 Undoing a message does not remove it.
-The plugin does not see answers to the `question` tool or a plain `/goal`.
+The plugin does not see answers to the `question` tool or a plain `/goal`,
+and the model does not see what the agent said, so a bare "yes" requests nothing.
 An agent that calls the OpenCode server directly from the shell is not detected.
 Git configuration, such as `remote.<name>.push` or `push.followTags`, can change what a plain push does.
 The `model` option of its `opencode.jsonc` entry sets the model. Without the option, the plugin does nothing.
 A malformed model fails the plugin at startup, which only the OpenCode log shows.
+The `log` option names a file that receives each request to the model and its answer as JSON lines.
+It holds the user's messages. Above 5 MB the file moves to `<name>.old`.
 Native tests use the mock provider, so they do not show how well a real model judges messages.
 
 The `/inspect-config` and `/inspect-context` panels are TUI plugins

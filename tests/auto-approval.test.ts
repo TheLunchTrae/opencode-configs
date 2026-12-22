@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
-import plugin from '../plugins/push-approval/index.ts';
+import plugin from '../plugins/auto-approval/index.ts';
 import { setupPlugin } from './plugin-context.ts';
 
 interface GenerateInput {
@@ -13,13 +13,17 @@ interface GenerateInput {
   readonly prompt: string;
 }
 
-interface Push {
-  readonly resources?: string[];
-  readonly workdir?: string;
+interface Call {
+  readonly tool?: string;
+  readonly input?: unknown;
   readonly action?: string;
+  readonly resources?: string[];
   readonly effect?: string;
   readonly sessionID?: string;
   readonly messageID?: string;
+  readonly id?: string;
+  // The call ID of the Code Mode script that makes this call.
+  readonly script?: string;
 }
 
 // The plugin asks Git for the current branch, so the session directory is a repository on `topic`.
@@ -29,10 +33,11 @@ let directory = '';
 const setup = async (
   answer: string | (() => Promise<{ text: string }>) = 'yes',
   parentOf: (sessionID: string) => string | undefined = () => undefined,
+  options: Record<string, unknown> = {},
 ) => {
   const requests: GenerateInput[] = [];
   const { run } = await setupPlugin(plugin, directory, {
-    options: { model: 'provider/vendor/small' },
+    options: { model: 'provider/vendor/small', ...options },
     session: {
       get: async ({ sessionID }: { sessionID: string }) => ({
         id: sessionID,
@@ -49,26 +54,49 @@ const setup = async (
       },
     },
   });
-  let nextMessage = 0;
-  /** Runs the hooks of one shell call. `resources` defaults to the whole command, as for a single command. */
-  const shell = async (command: string, options: Push = {}) => {
-    const { resources = [command], workdir, action = 'shell', effect = 'ask', sessionID = 'session' } = options;
-    const messageID = options.messageID ?? `message-${String(nextMessage++)}`;
-    await run('tool.execute.before', { tool: 'shell', sessionID, messageID, input: { command, workdir } });
-    const event = { sessionID, action, resources, effect, source: { type: 'tool', messageID, id: 'call' } };
-    return (await run('permission.evaluate', event)).effect;
+  let next = 0;
+  const unique = (prefix: string) => `${prefix}-${String(next++)}`;
+  /** Starts a tool call without finishing it, as for a Code Mode script while its calls run. */
+  const begin = async ({ tool = 'shell', input, sessionID = 'session', script, ...options }: Call) => {
+    const call = {
+      tool,
+      input,
+      sessionID,
+      messageID: options.messageID ?? unique('message'),
+      id: options.id ?? unique('call'),
+      codemode: script !== undefined,
+    };
+    await run('tool.execute.before', call);
+    return call;
+  };
+  /** Runs the hooks of one tool call that needs a permission, and returns the effect of the request. */
+  const act = async (options: Call) => {
+    const call = await begin(options);
+    const { action = call.tool, resources = [], effect = 'ask', script = call.id } = options;
+    const source = { type: 'tool', messageID: call.messageID, id: script };
+    const event = { sessionID: call.sessionID, action, resources, effect, source };
+    const result = (await run('permission.evaluate', event)).effect;
+    await run('tool.execute.after', { ...call, status: 'completed' });
+    return result;
   };
   return {
     requests,
-    shell,
+    run,
+    begin,
+    act,
+    /** Runs one shell call. `resources` defaults to the whole command, as for a single command. */
+    shell: (command: string, { workdir, ...options }: Call & { readonly workdir?: string } = {}) =>
+      act({ ...options, resources: options.resources ?? [command], tool: 'shell', input: { command, workdir } }),
     say: (text: string, { sessionID = 'session', metadata }: { sessionID?: string; metadata?: unknown } = {}) =>
       run('session.prompt', { sessionID, prompt: { text }, metadata }),
+    /** Ends the turn of a session. */
+    idle: (sessionID = 'session') => run('session.experimental.idle', { sessionID, background: [] }),
   };
 };
 
-describe('push-approval plugin', () => {
+describe('auto-approval plugin', () => {
   before(async () => {
-    directory = await mkdtemp(join(tmpdir(), 'push-approval-'));
+    directory = await mkdtemp(join(tmpdir(), 'auto-approval-'));
     assert.equal(spawnSync('git', ['init', '-b', 'topic'], { cwd: directory }).status, 0);
   });
 
@@ -291,7 +319,6 @@ describe('push-approval plugin', () => {
       'git push origin $BRANCH',
       'git push > out.txt',
       'git -C ../other push',
-      'docker push image',
     ]) {
       const { say, shell, requests } = await setup();
       await say('commit/push');
@@ -328,21 +355,60 @@ describe('push-approval plugin', () => {
     }
   });
 
-  it('keeps the prompt when one message has several calls with a push', async () => {
-    const { say, shell, requests } = await setup();
-    await shell('export GIT_DIR=/other; echo push', { messageID: 'same', effect: 'allow' });
+  it('matches a push from a Code Mode script to the running call that fits it', async () => {
+    const { say, begin, shell, requests } = await setup();
+    const script = await begin({ tool: 'execute', input: { code: 'script' } });
+    const inner = { script: script.id, messageID: script.messageID };
+    await shell('export GIT_DIR=/other; echo push', { ...inner, effect: 'allow' });
     await say('commit/push');
-    assert.equal(await shell('git push', { messageID: 'same' }), 'ask');
-    assert.equal(requests.length, 0);
+    assert.equal(await shell('git push', inner), 'allow');
+    await say('push');
+    const calls = [
+      shell('export GIT_DIR=/other; git push', { ...inner, resources: ['git push'] }),
+      shell('git push', inner),
+    ];
+    assert.deepEqual(await Promise.all(calls), ['ask', 'ask']);
+    assert.equal(requests.length, 1);
   });
 
-  it('leaves settled effects and other actions unchanged', async () => {
-    for (const options of [{ effect: 'deny' }, { effect: 'allow' }, { action: 'edit' }]) {
-      const { say, shell, requests } = await setup();
-      await say('commit/push');
-      assert.equal(await shell('git push', options), options.effect ?? 'ask');
-      assert.equal(requests.length, 0);
+  it('leaves settled effects unchanged', async () => {
+    for (const command of ['git push', 'gh pr create --fill']) {
+      for (const effect of ['deny', 'allow']) {
+        const { say, shell, requests } = await setup();
+        await say('commit/push, then open a PR');
+        assert.equal(await shell(command, { effect }), effect);
+        assert.equal(requests.length, 0);
+      }
     }
+  });
+
+  it('writes each request to the model and its answer to the log file', async () => {
+    const log = join(directory, 'logs', 'approval.jsonl');
+    const answers = ['yes', 'no'];
+    const { say, shell } = await setup(() => Promise.resolve({ text: answers.shift() ?? '' }), undefined, { log });
+    await say('commit/push, then open a PR');
+    assert.equal(await shell('git push'), 'allow');
+    assert.equal(await shell('gh pr create --fill'), 'ask');
+    const entries = (await readFile(log, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, string>);
+    assert.deepEqual(
+      entries.map(({ kind, answer }) => [kind, answer]),
+      [
+        ['push', 'yes'],
+        ['action', 'no'],
+      ],
+    );
+    assert.ok(entries[1].prompt.includes('gh pr create --fill'));
+    assert.ok(!Number.isNaN(Date.parse(entries[0].time)));
+  });
+
+  it('decides the same when the log file cannot be written', async () => {
+    // The session directory is a folder, so nothing can be appended to it.
+    const { say, shell } = await setup('yes', undefined, { log: directory });
+    await say('commit/push');
+    assert.equal(await shell('git push'), 'allow');
   });
 
   it('does nothing without a valid model option', async () => {
@@ -351,5 +417,188 @@ describe('push-approval plugin', () => {
     }
     const { hooks } = await setupPlugin(plugin, directory);
     assert.equal(hooks.size, 0);
+  });
+
+  describe('actions other than a push', () => {
+    const create = 'gh pr create --fill';
+    const createAction = { tool: 'shell', input: { command: create }, permission: 'shell', resources: [create] };
+
+    it('allows an action that the model says the user requested', async () => {
+      const { say, shell, requests } = await setup();
+      await say('Open a PR.');
+      assert.equal(await shell(create), 'allow');
+      assert.equal(requests.length, 1);
+      assert.deepEqual(requests[0].model, { providerID: 'provider', id: 'vendor/small', variant: undefined });
+      for (const part of ['\n["Open a PR."]\n', JSON.stringify(createAction), JSON.stringify(directory)]) {
+        assert.ok(requests[0].prompt.includes(part), part);
+      }
+    });
+
+    it('shows the model the whole call of any tool', async () => {
+      const { say, act, requests } = await setup();
+      await say('Save the notes next to the project.');
+      const input = { path: '../notes.txt', content: 'Notes' };
+      const call = { tool: 'write', input, action: 'external_directory', resources: ['/home/*'] };
+      assert.equal(await act(call), 'allow');
+      const action = { tool: 'write', input, permission: 'external_directory', resources: ['/home/*'] };
+      assert.ok(requests[0].prompt.includes(JSON.stringify(action)));
+    });
+
+    it('keeps the prompt unless the model answers yes in time', async (t) => {
+      for (const answer of ['no', 'yes, if they agree', () => Promise.reject(new Error('unavailable'))]) {
+        const { say, shell } = await setup(answer);
+        await say('Open a PR.');
+        assert.equal(await shell(create), 'ask');
+      }
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const asked = Promise.withResolvers<undefined>();
+      const { say, shell } = await setup(() => {
+        asked.resolve(undefined);
+        return new Promise(() => {});
+      });
+      await say('Open a PR.');
+      const effect = shell(create);
+      await asked.promise;
+      t.mock.timers.tick(60_000);
+      assert.equal(await effect, 'ask');
+    });
+
+    it('lets only the messages of the current turn request an action', async () => {
+      const { say, idle, shell, requests } = await setup();
+      await say('Open a PR.');
+      await say('Use a short title.');
+      await shell(create);
+      assert.match(requests[0].prompt, /still apply:\n\[\]\n/);
+      assert.match(requests[0].prompt, /overrides an earlier one:\n\["Open a PR\.","Use a short title\."\]\n/);
+      await idle();
+      await say('Now fix the parser.');
+      await shell('gh pr create --title Parser');
+      assert.match(requests[1].prompt, /still apply:\n\["Open a PR\.","Use a short title\."\]\n/);
+      assert.match(requests[1].prompt, /overrides an earlier one:\n\["Now fix the parser\."\]\n/);
+    });
+
+    it('never asks the model when the current turn has no message that the user typed', async () => {
+      const silent = await setup();
+      assert.equal(await silent.shell(create), 'ask');
+      const { say, idle, shell, requests } = await setup();
+      await say('Open a PR.');
+      await idle();
+      await say('Keep going.', { metadata: { source: 'goal' } });
+      assert.equal(await shell(create), 'ask');
+      assert.equal(silent.requests.length + requests.length, 0);
+    });
+
+    it('takes limits but no requests from prompts with other metadata', async () => {
+      const { say, shell, requests } = await setup();
+      await say('Never delete the cache.', { metadata: { source: 'goal' } });
+      await say('Open a PR.');
+      await shell(create);
+      assert.match(requests[0].prompt, /still apply:\n\["Never delete the cache\."\]\n/);
+      assert.match(requests[0].prompt, /overrides an earlier one:\n\["Open a PR\."\]\n/);
+    });
+
+    it('ignores text that an agent writes', async () => {
+      const root = await setup();
+      await root.say('Open a PR.', { metadata: { sessionOrigin: { sessionID: 'session' } } });
+      assert.equal(await root.shell(create), 'ask');
+      const child = await setup('yes', () => 'parent');
+      await child.say('Open a PR.');
+      assert.equal(await child.shell(create), 'ask');
+      assert.equal(root.requests.length + child.requests.length, 0);
+    });
+
+    it('judges the same action once in a turn', async () => {
+      const { say, idle, shell, requests } = await setup();
+      await say('Open a PR.');
+      assert.equal(await shell(create), 'allow');
+      assert.equal(await shell(create), 'ask');
+      const parallel = await Promise.all([shell('gh issue create --fill'), shell('gh issue create --fill')]);
+      assert.deepEqual(parallel.toSorted(), ['allow', 'ask']);
+      assert.equal(requests.length, 2);
+      await idle();
+      await say('Open another PR.');
+      assert.equal(await shell(create), 'allow');
+    });
+
+    it('tells the model which actions it approved earlier in the turn', async () => {
+      const answers = ['yes', 'no', 'yes'];
+      const { say, shell, requests } = await setup(() => Promise.resolve({ text: answers.shift() ?? 'no' }));
+      await say('Open a PR, then delete the old branch.');
+      assert.equal(await shell(create), 'allow');
+      assert.equal(await shell('rm -f notes.txt'), 'ask');
+      await shell('git branch -D old');
+      const remove = { tool: 'shell', input: { command: 'rm -f notes.txt' }, permission: 'shell' };
+      const judged = [
+        { action: createAction, approved: true },
+        { action: { ...remove, resources: ['rm -f notes.txt'] }, approved: false },
+      ];
+      assert.ok(requests[2].prompt.includes(`\n${JSON.stringify(judged)}\n`));
+    });
+
+    it('stops judging after the limit for one turn', async () => {
+      const { say, idle, shell, requests } = await setup();
+      await say('Remove the temporary files.');
+      for (let index = 0; index < 20; index++) {
+        assert.equal(await shell(`rm -f ${String(index)}.tmp`), 'allow');
+      }
+      assert.equal(await shell('rm -f last.tmp'), 'ask');
+      assert.equal(requests.length, 20);
+      await idle();
+      await say('Remove the last one too.');
+      assert.equal(await shell('rm -f last.tmp'), 'allow');
+    });
+
+    it('keeps the prompt when a message arrives during the judgment', async () => {
+      const asked = Promise.withResolvers<undefined>();
+      const answer = Promise.withResolvers<{ text: string }>();
+      const { say, shell } = await setup(() => {
+        asked.resolve(undefined);
+        return answer.promise;
+      });
+      await say('Open a PR.');
+      const effect = shell(create);
+      await asked.promise;
+      await say('Wait, not yet.');
+      answer.resolve({ text: 'yes' });
+      assert.equal(await effect, 'ask');
+    });
+
+    it('keeps the prompt when the call is too long to show whole', async () => {
+      const { say, act, requests } = await setup();
+      await say('Save the log next to the project.');
+      const input = { path: '../log.txt', content: 'line '.repeat(50_000) };
+      assert.equal(await act({ tool: 'write', input, action: 'external_directory', resources: ['/home/*'] }), 'ask');
+      assert.equal(requests.length, 0);
+    });
+
+    it('matches a Code Mode request to the running call that fits it', async () => {
+      const { say, begin, act, shell, requests } = await setup();
+      await say('Open a PR and read the two notes outside the project.');
+      const script = await begin({ tool: 'execute', input: { code: 'script' } });
+      const inner = { script: script.id, messageID: script.messageID };
+      // Only one of two running shell calls contains the resource of each request.
+      const shells = [shell(create, inner), shell('rm -f notes.txt', inner)];
+      assert.deepEqual(await Promise.all(shells), ['allow', 'allow']);
+      assert.ok(requests.some(({ prompt }) => prompt.includes(JSON.stringify(createAction))));
+      // The request of a read names a directory, so it fits both running reads.
+      const read = { ...inner, tool: 'read', action: 'external_directory', resources: ['/home/*'] };
+      const reads = [act({ ...read, input: { path: '../a.txt' } }), act({ ...read, input: { path: '../b.txt' } })];
+      assert.deepEqual(await Promise.all(reads), ['ask', 'ask']);
+      assert.equal(await act({ ...read, input: { path: '../a.txt' } }), 'allow');
+      assert.equal(requests.length, 3);
+    });
+
+    it('keeps the prompt for a request without a known running call', async () => {
+      const { say, run, begin, requests } = await setup();
+      await say('Open a PR.');
+      const call = await begin({ tool: 'shell', input: { command: create } });
+      const request = { sessionID: 'session', action: 'shell', resources: [create], effect: 'ask' };
+      for (const source of [undefined, { type: 'tool', messageID: call.messageID, id: 'other' }]) {
+        assert.equal((await run('permission.evaluate', { ...request, source })).effect, 'ask');
+      }
+      const stale = { type: 'tool', messageID: 'later', id: call.id };
+      assert.equal((await run('permission.evaluate', { ...request, source: stale })).effect, 'ask');
+      assert.equal(requests.length, 0);
+    });
   });
 });
