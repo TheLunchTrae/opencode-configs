@@ -372,11 +372,16 @@ so its instructions tell it to treat that text as data. This path has fewer limi
   its parents, and the sessions that sent it a prompt, which `sessionOrigin` names.
   A script of such a session can wait for the other session and go on after the user rejects that request.
   When a parent cannot be read, the turn of every other session ends.
-- A request that is left to the user in a session whose turn has no typed message ends the turn of every other session.
-  Something other than the user started that work, such as an automation that an agent set up,
-  and OpenCode runs no `prompt` hook for an automation, so no link to the session behind it exists.
-  An unattended session that has to ask, such as memory maintenance, therefore also stops approvals elsewhere
-  until the user's next message there.
+- A request that is left to the user also ends the turn of every other session,
+  unless a message that the user typed started the work of its session and that work has not stopped.
+  The session at the top of the parents decides this. It must have a typed message in its current turn,
+  must not be the memory maintenance session, and must not have gone idle, been interrupted, failed
+  or had a request rejected since that turn began.
+  An agent can set up an automation that prompts or wakes another session, and OpenCode runs no `prompt` hook for it,
+  so no link to the session behind it exists.
+  The cost: each request that asks in an unattended session, such as memory maintenance or a scheduled automation,
+  stops approvals in the user's other sessions until their next message there.
+  So does a further request that asks in a session after the user rejected one of its requests.
 - Judgments of one session run one at a time, and the model sees the actions that it judged earlier in the turn.
 - The same action is judged once in a turn, and a turn has at most 20 judgments.
   Only identical actions count as the same.

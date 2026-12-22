@@ -49,7 +49,8 @@ const setup = async (
   answer: string | (() => Promise<{ text: string }>) = 'yes',
   parentOf: (sessionID: string) => string | undefined = () => undefined,
   options: Record<string, unknown> = {},
-  metadata?: Record<string, unknown>,
+  // The metadata of every session, or of each session by its ID.
+  metadata?: Record<string, unknown> | ((sessionID: string) => Record<string, unknown> | undefined),
   // How often the event stream fails before it works.
   streamFailures = 0,
 ) => {
@@ -74,7 +75,7 @@ const setup = async (
       get: async ({ sessionID }: { sessionID: string }) => ({
         id: sessionID,
         parentID: parentOf(sessionID),
-        metadata,
+        metadata: typeof metadata === 'function' ? metadata(sessionID) : metadata,
         location: { directory },
       }),
     },
@@ -763,6 +764,38 @@ describe('auto-approval plugin', () => {
       await own.say('Remove the notes.', { sessionID: 'mine' });
       assert.equal(await own.shell('rm -f notes.txt', { sessionID: 'mine' }), 'ask');
       assert.equal(await own.shell(create), 'allow');
+    });
+
+    it('ends the turn of every other session when the work of a session did not start with the user', async () => {
+      const maintenance = (sessionID: string) => (sessionID === 'memory' ? { homeMemoryMaintenance: true } : undefined);
+      const parentOf = (sessionID: string) => (sessionID === 'worker' ? 'helper' : undefined);
+      // The prompts of a subagent and of memory maintenance arrive like a typed message.
+      for (const sessionID of ['worker', 'memory']) {
+        const { say, shell, requests } = await setup('yes', parentOf, {}, maintenance);
+        await say('Open a PR.');
+        await say('Remove the notes.', { sessionID });
+        assert.equal(await shell('rm -f notes.txt', { sessionID }), 'ask', sessionID);
+        assert.equal(await shell(create), 'ask', sessionID);
+        assert.equal(requests.length, 0, sessionID);
+      }
+      // An automation can wake a session whose turn ended.
+      const { say, idle, shell, requests } = await setup();
+      await say('Open a PR.');
+      await say('Remove the notes.', { sessionID: 'mine' });
+      await idle('mine');
+      assert.equal(await shell('rm -f notes.txt', { sessionID: 'mine' }), 'ask');
+      assert.equal(await shell(create), 'ask');
+      assert.equal(requests.length, 0);
+    });
+
+    it('ends only the turns above a child session when the work of the top session started with the user', async () => {
+      const { say, shell } = await setup('yes', (sessionID) => (sessionID === 'child' ? 'mine' : undefined));
+      await say('Open a PR.');
+      await say('Remove the notes.', { sessionID: 'mine' });
+      await say('Remove the first note.', { sessionID: 'child' });
+      assert.equal(await shell('rm -f notes.txt', { sessionID: 'child' }), 'ask');
+      assert.equal(await shell('find . -name notes.txt -delete', { sessionID: 'mine' }), 'ask');
+      assert.equal(await shell(create), 'allow');
     });
 
     it('needs a new request for a push after the user interrupts or rejects', async () => {

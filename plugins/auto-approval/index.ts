@@ -56,6 +56,9 @@ interface SessionState {
   // The turn ended: the session went idle, was interrupted or failed, or the user rejected a request. Nothing is
   // approved until the next message, which starts a new turn.
   ended: boolean;
+  // The session went idle, was interrupted or failed, or the user rejected a request, since the last new turn. An
+  // automation can wake the session after that without a hook, so the user's message no longer accounts for its work.
+  stopped: boolean;
   judgments: Judgment[];
   // The sources of the requests of this turn that were left to the user.
   left: { readonly id: string; readonly messageID: string }[];
@@ -383,6 +386,7 @@ export default Plugin.define({
         calls: new Map(),
         turn: 0,
         ended: false,
+        stopped: false,
         judgments: [],
         left: [],
         queue: Promise.resolve(),
@@ -393,7 +397,17 @@ export default Plugin.define({
 
     // The sessions that sent a prompt to a session, by the session that received it.
     const origins = new Map<string, Set<string>>();
-    const parents = new Map<string, string | undefined>();
+    // What OpenCode said about a session. Neither value changes while the session exists.
+    const known = new Map<string, { readonly parentID: string | undefined; readonly maintenance: boolean }>();
+    const lookUp = async (sessionID: string) => {
+      let info = known.get(sessionID);
+      if (info === undefined) {
+        const session = await withTimeout(context.session.get({ sessionID }));
+        info = { parentID: session.parentID, maintenance: isMaintenance(session) };
+        known.set(sessionID, info);
+      }
+      return info;
+    };
 
     const markUsed = (sessionID: string): void => {
       for (const message of sessions.get(sessionID)?.messages ?? []) {
@@ -462,6 +476,7 @@ export default Plugin.define({
       const typed = event.metadata === undefined;
       if (state.ended || !typed) {
         state.ended = false;
+        state.stopped = false;
         state.turn += 1;
         state.judgments = [];
         state.left = [];
@@ -472,24 +487,29 @@ export default Plugin.define({
       }
     });
 
-    const endTurn = (sessionID: string, stopped: boolean): void => {
+    /**
+     * Ends the turn of a session. `cause` says what happened: its work stopped, the user rejected one of its requests,
+     * or a request of another session was left to the user.
+     */
+    const endTurn = (sessionID: string, cause: 'stop' | 'reject' | 'elsewhere'): void => {
       const state = sessions.get(sessionID);
       if (state !== undefined) {
         state.ended = true;
-        if (stopped) {
+        state.stopped ||= cause !== 'elsewhere';
+        if (cause === 'stop') {
           state.calls.clear();
         }
       }
     };
 
     await context.session.hook('experimental.idle', (event) => {
-      endTurn(event.sessionID, true);
+      endTurn(event.sessionID, 'stop');
     });
 
     const endOtherTurns = (sessionID: string): void => {
       for (const other of sessions.keys()) {
         if (other !== sessionID) {
-          endTurn(other, false);
+          endTurn(other, 'elsewhere');
         }
       }
     };
@@ -503,19 +523,43 @@ export default Plugin.define({
       const seen = new Set([sessionID]);
       try {
         for (const current of seen) {
-          if (!parents.has(current)) {
-            parents.set(current, (await withTimeout(context.session.get({ sessionID: current }))).parentID);
-          }
-          for (const linked of [parents.get(current), ...(origins.get(current) ?? [])]) {
+          const { parentID } = await lookUp(current);
+          for (const linked of [parentID, ...(origins.get(current) ?? [])]) {
             if (linked !== undefined && !seen.has(linked)) {
               seen.add(linked);
-              endTurn(linked, false);
+              endTurn(linked, 'elsewhere');
             }
           }
         }
       } catch {
         endOtherTurns(sessionID);
       }
+    };
+
+    /**
+     * True when a message that the user typed started the work of a session, and that work has not stopped. The session
+     * at the top of the parents shows this. The prompt of a subagent or of memory maintenance arrives like a typed
+     * message, and OpenCode runs no hook when an automation prompts or wakes a session.
+     */
+    const startedByUser = async (sessionID: string): Promise<boolean> => {
+      try {
+        for (let top = sessionID, depth = 0; depth < 10; depth++) {
+          const { parentID, maintenance } = await lookUp(top);
+          if (parentID === undefined) {
+            const state = sessions.get(top);
+            return (
+              state !== undefined &&
+              !maintenance &&
+              !state.stopped &&
+              state.messages.some((message) => message.typed && message.turn === state.turn)
+            );
+          }
+          top = parentID;
+        }
+      } catch {
+        // Not known, so not assumed.
+      }
+      return false;
     };
 
     /** Ends the turn after a server event that no hook reports. */
@@ -528,7 +572,7 @@ export default Plugin.define({
       if (rejected && reply !== 'reject') {
         return;
       }
-      endTurn(sessionID, !rejected);
+      endTurn(sessionID, rejected ? 'reject' : 'stop');
       // A push that was requested before the user stopped the work needs a new request.
       markUsed(sessionID);
       if (rejected) {
@@ -721,10 +765,12 @@ export default Plugin.define({
         if (event.source !== undefined) {
           state.left.push({ id: event.source.id, messageID: event.source.messageID });
         }
+        // Read before the turns above this session end.
+        const started = await startedByUser(event.sessionID);
         await endLinkedTurns(event.sessionID);
-        // Without a typed message, something other than the user started this work, such as an automation, and the
-        // session that set it up is not always known. It can go on after the user rejects this request.
-        if (!state.messages.some((message) => message.typed && message.turn === state.turn)) {
+        // Something other than the user started this work, such as an automation, and the session that set it up is
+        // not always known. That session can go on after the user rejects this request.
+        if (!started) {
           endOtherTurns(event.sessionID);
         }
       }
