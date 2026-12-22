@@ -5,19 +5,16 @@ import { type Entry, clean, configFacts, lastAssistant } from '../extensions/ses
 import configPlugin from '../plugins/effective-config/tui.ts';
 import { fakeTui, setupTui } from './tui-context.ts';
 
-const tokens = { input: 10, output: 2, reasoning: 0, cache: { read: 5, write: 0 } };
-
-const assistant = (created: number, content: unknown[] = [], fields: Record<string, unknown> = {}): Entry =>
-  ({
-    id: `message-${created}`,
-    type: 'assistant',
-    agent: 'lead',
-    model: { providerID: 'fixture', id: 'alpha' },
-    time: { created, completed: created + 1 },
-    tokens,
-    content,
-    ...fields,
-  }) as Entry;
+const assistant = (created: number, fields: Record<string, unknown> = {}): Entry => ({
+  id: `message-${created}`,
+  type: 'assistant',
+  agent: 'lead',
+  model: { providerID: 'fixture', id: 'alpha' },
+  time: { created, completed: created + 1 },
+  tokens: { input: 10, output: 2, reasoning: 0, cache: { read: 5, write: 0 } },
+  content: [],
+  ...fields,
+});
 
 test('config inspection separates documents, agent, and observed settings without exposing secrets', () => {
   const agent = {
@@ -49,9 +46,9 @@ test('config inspection separates documents, agent, and observed settings withou
     { type: 'directory', path: '/project/.opencode' },
   ] as ConfigEntry[];
   const facts = configFacts(agent, config, [
-    assistant(1, [], { agent: 'reviewer', model: { providerID: 'fixture', id: 'older' } }),
-    assistant(3, [], { agent: 'other', model: { providerID: 'fixture', id: 'unrelated' } }),
-    assistant(2, [], { agent: 'reviewer', model: { providerID: 'fixture', id: 'observed', variant: 'low' } }),
+    assistant(1, { agent: 'reviewer', model: { providerID: 'fixture', id: 'older' } }),
+    assistant(3, { agent: 'other', model: { providerID: 'fixture', id: 'unrelated' } }),
+    assistant(2, { agent: 'reviewer', model: { providerID: 'fixture', id: 'observed', variant: 'low' } }),
   ]);
   const value = (label: string) => facts.find((item) => item.label === label)?.value;
   assert.equal(value('Agent model (server-resolved)'), 'fixture/pinned');
@@ -86,16 +83,18 @@ test('metadata sanitizer strips terminal controls and enforces the length limit'
   assert.equal(clean('hello\nworld', 7), 'hello\nw');
 });
 
+const panelClient = (getSession: () => Promise<unknown>) => ({
+  agent: { list: async () => ({ data: [{ id: 'lead', name: 'Lead', mode: 'primary', permissions: [] }] }) },
+  config: {
+    get: async () => [{ type: 'document', path: '/project/opencode.json', info: { model: 'fixture/default' } }],
+  },
+  mcp: { list: async () => ({ data: [] }) },
+  session: { get: getSession },
+  message: { list: async () => ({ data: [assistant(1)], cursor: {} }) },
+});
+
 test('the config panel registers its command and opens the agent menu', async (t) => {
-  const client = {
-    agent: { list: async () => ({ data: [{ id: 'lead', name: 'Lead', mode: 'primary', permissions: [] }] }) },
-    config: {
-      get: async () => [{ type: 'document', path: '/project/opencode.json', info: { model: 'fixture/default' } }],
-    },
-    mcp: { list: async () => ({ data: [] }) },
-    session: { get: async () => ({ id: 'session-a' }) },
-    message: { list: async () => ({ data: [assistant(1)], cursor: {} }) },
-  };
+  const client = panelClient(async () => ({ id: 'session-a' }));
   const tui = fakeTui({ client, route: { type: 'session', sessionID: 'session-a' } });
   t.after(await setupTui(configPlugin, tui));
   assert.deepEqual([...tui.commands.keys()], ['effective-config.open']);
@@ -108,4 +107,19 @@ test('the config panel registers its command and opens the agent menu', async (t
   const config = await tui.waitFor((dialog) => dialog.options.title === 'Effective config: agent');
   assert.equal(config.options.options?.[0]?.title, 'Lead');
   assert.deepEqual(tui.toasts, []);
+});
+
+test('the config panel reports a session that it cannot read without opening a menu', async (t) => {
+  const client = panelClient(() => Promise.reject(new Error('Not found')));
+  const tui = fakeTui({ client, route: { type: 'session', sessionID: 'session-a' } });
+  t.after(await setupTui(configPlugin, tui));
+  await tui.run('effective-config.open');
+  for (let attempt = 0; attempt < 50 && tui.toasts.length === 0; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(
+    tui.toasts[0]?.message,
+    'Could not read this session. It may have been deleted or the server is unavailable.',
+  );
+  assert.equal(tui.open, undefined);
 });
