@@ -368,8 +368,10 @@ so its instructions tell it to treat that text as data. This path has fewer limi
   A rejection with feedback is such an error. So is a tool failure, such as a missing file, after the user approved.
 - After one request of a call was left to the user, later requests of that call ask.
   A script can catch a rejection and try another way before the reply reaches the plugin.
-- A request of a child session that is left to the user ends the turn of every session above it,
-  because a script of the parent can wait for the child and go on after the user rejects that request.
+- A request that is left to the user ends the turn of every session that its session works for:
+  its parents, and the sessions that sent it a prompt, which `sessionOrigin` names.
+  A script of such a session can wait for the other session and go on after the user rejects that request.
+  When a parent cannot be read, the turn of every other session ends.
 - Judgments of one session run one at a time, and the model sees the actions that it judged earlier in the turn.
 - The same action is judged once in a turn, and a turn has at most 20 judgments.
   Only identical actions count as the same.

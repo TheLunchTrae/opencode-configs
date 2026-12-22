@@ -716,6 +716,38 @@ describe('auto-approval plugin', () => {
       assert.equal(await shell('find . -name notes.txt -delete'), 'allow');
     });
 
+    it('ends the turn of a session when a request of a session that it prompted is left to the user', async () => {
+      const { say, shell, requests } = await setup();
+      await say('Remove the notes.');
+      await say('Remove the notes.', { sessionID: 'created', metadata: { sessionOrigin: { sessionID: 'session' } } });
+      assert.equal(await shell('rm -f notes.txt', { sessionID: 'created' }), 'ask');
+      assert.equal(await shell('find . -name notes.txt -delete'), 'ask');
+      assert.equal(requests.length, 0);
+    });
+
+    it('ends the turn of the parent when the user rejects a request of a child session', async () => {
+      const { say, emit, shell, requests } = await setup('yes', (sessionID) =>
+        sessionID === 'child' ? 'session' : undefined,
+      );
+      await say('Open a PR.');
+      await emit('permission.replied', { reply: 'reject', sessionID: 'child' });
+      assert.equal(await shell(create), 'ask');
+      assert.equal(requests.length, 0);
+    });
+
+    it('ends the turn of every other session when the parent of a session cannot be read', async () => {
+      const { say, shell, requests } = await setup('yes', (sessionID) => {
+        if (sessionID === 'unreadable') {
+          throw new Error('unavailable');
+        }
+        return undefined;
+      });
+      await say('Open a PR.');
+      assert.equal(await shell('rm -f notes.txt', { sessionID: 'unreadable' }), 'ask');
+      assert.equal(await shell(create), 'ask');
+      assert.equal(requests.length, 0);
+    });
+
     it('needs a new request for a push after the user interrupts or rejects', async () => {
       for (const [type, data] of [
         ['session.execution.interrupted', { reason: 'user' }],

@@ -391,6 +391,10 @@ export default Plugin.define({
       return state;
     };
 
+    // The sessions that sent a prompt to a session, by the session that received it.
+    const origins = new Map<string, Set<string>>();
+    const parents = new Map<string, string | undefined>();
+
     const markUsed = (sessionID: string): void => {
       for (const message of sessions.get(sessionID)?.messages ?? []) {
         message.used = true;
@@ -446,6 +450,10 @@ export default Plugin.define({
       // Code Mode lets an agent prompt a session, and OpenCode records which session such a prompt came from. Such a
       // prompt does not start a turn, so nothing is approved when it wakes a session whose turn ended.
       if (event.metadata !== undefined && 'sessionOrigin' in event.metadata) {
+        const origin = event.metadata.sessionOrigin;
+        if (isRecord(origin) && typeof origin.sessionID === 'string') {
+          origins.set(event.sessionID, (origins.get(event.sessionID) ?? new Set()).add(origin.sessionID));
+        }
         return;
       }
       const state = stateOf(event.sessionID);
@@ -478,18 +486,50 @@ export default Plugin.define({
       endTurn(event.sessionID, true);
     });
 
+    /**
+     * Ends the turns of the sessions that a session works for: its parents, and the sessions that sent it a prompt.
+     * The user may reject a request of the session, and a script of those sessions can go on before that reply is
+     * known here. When a parent cannot be read, the turn of every other session ends.
+     */
+    const endLinkedTurns = async (sessionID: string): Promise<void> => {
+      const seen = new Set([sessionID]);
+      try {
+        for (const current of seen) {
+          if (!parents.has(current)) {
+            parents.set(current, (await withTimeout(context.session.get({ sessionID: current }))).parentID);
+          }
+          for (const linked of [parents.get(current), ...(origins.get(current) ?? [])]) {
+            if (linked !== undefined && !seen.has(linked)) {
+              seen.add(linked);
+              endTurn(linked, false);
+            }
+          }
+        }
+      } catch {
+        for (const other of sessions.keys()) {
+          if (other !== sessionID) {
+            endTurn(other, false);
+          }
+        }
+      }
+    };
+
     /** Ends the turn after a server event that no hook reports. */
     const onEvent = (event: unknown): void => {
       if (!isRecord(event) || !isRecord(event.data) || typeof event.data.sessionID !== 'string') {
         return;
       }
       const { sessionID, reply } = event.data;
-      if (event.type === 'permission.replied' && reply !== 'reject') {
+      const rejected = event.type === 'permission.replied';
+      if (rejected && reply !== 'reject') {
         return;
       }
-      endTurn(sessionID, event.type !== 'permission.replied');
+      endTurn(sessionID, !rejected);
       // A push that was requested before the user stopped the work needs a new request.
       markUsed(sessionID);
+      if (rejected) {
+        endLinkedTurns(sessionID).catch(() => undefined);
+      }
     };
 
     // The idle hook does not run after an interruption or a failure, and no tool hook runs after a plain rejection.
@@ -515,26 +555,6 @@ export default Plugin.define({
       }
     };
     watch().catch(() => undefined);
-
-    const parents = new Map<string, string | undefined>();
-
-    /**
-     * Ends the turns of the sessions above a child session. The user may reject the child's request, and a script of
-     * the parent that waits for the child can go on before that reply is known here.
-     */
-    const endAncestorTurns = async (sessionID: string): Promise<void> => {
-      for (let child = sessionID, depth = 0; depth < 10; depth++) {
-        if (!parents.has(child)) {
-          parents.set(child, (await withTimeout(context.session.get({ sessionID: child }))).parentID);
-        }
-        const parent = parents.get(child);
-        if (parent === undefined) {
-          return;
-        }
-        endTurn(parent, false);
-        child = parent;
-      }
-    };
 
     await context.tool.hook('execute.before', (event) => {
       const { id, messageID, tool, codemode, input } = event;
@@ -697,8 +717,7 @@ export default Plugin.define({
         if (event.source !== undefined) {
           state.left.push({ id: event.source.id, messageID: event.source.messageID });
         }
-        // Without the parent, the request is still left to the user in its own session.
-        await endAncestorTurns(event.sessionID).catch(() => undefined);
+        await endLinkedTurns(event.sessionID);
       }
       record({
         session: event.sessionID,
