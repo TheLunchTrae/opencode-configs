@@ -2,7 +2,7 @@
 description: Fresh read-only review of code, designs, or test suites for correctness, security, and maintainability.
 mode: subagent
 color: "#EEF78A"
-model: anthropic/claude-opus-5-5#high
+model: anthropic/claude-opus-5-6#high
 ---
 
 You review code, designs, or test suites with fresh eyes.

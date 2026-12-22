@@ -6,7 +6,7 @@
   ],
   "shell": "C:/Program Files/Git/bin/bash.exe",
   "policies": [{ "action": "provider.use", "resource": "opencode", "effect": "deny" }],
-  "model": "anthropic/claude-opus-5-5",
+  "model": "anthropic/claude-opus-5-6",
   "experimental": {
     "subagent_depth": 1,
     "full_codemode": true,
@@ -181,7 +181,7 @@
   ],
   "agents": {
     "plan": {
-      "model": "anthropic/claude-opus-5-5#high",
+      "model": "anthropic/claude-opus-5-6#high",
       "permissions": [
         { "action": "external_directory", "resource": "~/.opencode/plan/*", "effect": "allow" },
         { "action": "edit", "resource": "~/.opencode/plan/*", "effect": "allow" },
@@ -190,7 +190,7 @@
     },
     "general": {
       "color": "#8AF793",
-      "model": "anthropic/claude-sonnet-5-5#medium",
+      "model": "anthropic/claude-sonnet-5-6#medium",
       "permissions": [{ "action": "edit", "resource": "*", "effect": "allow" }]
     },
     "explore": {
@@ -199,10 +199,10 @@
       "permissions": [{ "action": "execute", "resource": "*", "effect": "allow" }]
     },
     "summary": {
-      "model": "anthropic/claude-sonnet-5-5#medium"
+      "model": "anthropic/claude-sonnet-5-6#medium"
     },
     "compaction": {
-      "model": "anthropic/claude-sonnet-5-5#medium"
+      "model": "anthropic/claude-sonnet-5-6#medium"
     },
     "title": {
       "model": "anthropic/claude-haiku-5-5#low"
