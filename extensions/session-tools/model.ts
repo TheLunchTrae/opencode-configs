@@ -43,66 +43,6 @@ export function lastAssistant(entries: readonly Entry[], agent?: string): Sessio
   );
 }
 
-export interface ContextRecord {
-  kind: 'file' | 'skill' | 'compaction';
-  label: string;
-  evidence: string;
-  messageID: string;
-}
-
-/**
- * Lists file, skill, and compaction evidence from session messages.
- * `current` holds the IDs of the messages that the server reports as the current session context.
- */
-export function contextRecords(entries: readonly Entry[], current: ReadonlySet<string>): ContextRecord[] {
-  const result: ContextRecord[] = [];
-  for (const entry of ordered(entries)) {
-    const scope = current.has(entry.id) ? 'in current context' : 'not in current context';
-    const add = (kind: ContextRecord['kind'], label: string, evidence: string) =>
-      result.push({ kind, label, evidence: `${evidence}; ${scope}`, messageID: entry.id });
-    switch (entry.type) {
-      case 'user':
-        for (const file of entry.files ?? []) {
-          add('file', cleanOr(file.name, 'Unnamed attachment'), 'Attachment recorded');
-        }
-        for (const skill of entry.skills ?? []) {
-          add('skill', cleanOr(skill.name, 'Skill name unavailable'), 'Skill attached to the prompt');
-        }
-        break;
-      case 'skill':
-        add('skill', cleanOr(entry.name, 'Skill name unavailable'), 'Skill loaded');
-        break;
-      case 'compaction': {
-        const reason = entry.reason === 'auto' ? 'Automatic' : 'Manual';
-        add('compaction', `${reason} compaction ${entry.status}`, 'Compaction recorded');
-        break;
-      }
-      case 'assistant':
-        for (const part of entry.content) {
-          if (part.type !== 'tool' || part.state.status !== 'completed') {
-            continue;
-          }
-          if (part.name === 'read') {
-            add('file', cleanOr(part.state.input.path, 'Read target unavailable'), 'Read tool completed');
-          }
-          if (part.name === 'skill') {
-            add('skill', cleanOr(part.state.input.name, 'Skill name unavailable'), 'Skill tool completed');
-          }
-        }
-        break;
-      case 'agent-switched':
-      case 'model-switched':
-      case 'location-switched':
-      case 'synthetic':
-      case 'system':
-      case 'shell':
-      case 'idle':
-        break;
-    }
-  }
-  return result;
-}
-
 export interface Fact {
   label: string;
   value: string;
