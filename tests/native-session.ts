@@ -103,6 +103,7 @@ export const startMockProvider = async (...initialCalls: readonly ToolCall[]) =>
   const requests: ChatRequest[] = [];
   let calls = initialCalls;
   let next = 0;
+  let answer = 'Fixture finished.';
   const server = createServer((request, response) => {
     readBody(request)
       .then((raw) => {
@@ -117,7 +118,7 @@ export const startMockProvider = async (...initialCalls: readonly ToolCall[]) =>
         if (offered) {
           next++;
         }
-        reply(response, body.stream === true, offered ? call : undefined, 'Fixture finished.');
+        reply(response, body.stream === true, offered ? call : undefined, answer);
       })
       .catch(() => response.writeHead(500).end());
   });
@@ -131,6 +132,10 @@ export const startMockProvider = async (...initialCalls: readonly ToolCall[]) =>
       calls = nextCalls;
       next = 0;
       requests.length = 0;
+    },
+    /** Sets the text of every answer that is not a scripted tool call. */
+    answerWith: (text: string) => {
+      answer = text;
     },
     /** True when every scripted tool call was sent to OpenCode. */
     toolOffered: () => next === calls.length,
