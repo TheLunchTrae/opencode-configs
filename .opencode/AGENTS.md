@@ -391,7 +391,8 @@ so its instructions tell it to treat that text as data. This path has fewer limi
 - `external_directory` requests ask for access to a folder, not for one action, so their rules differ.
   An approval holds for the rest of the call that asked, and covers the folder and the folders inside it.
   The request for `../notes.txt` names the whole parent folder.
-  So a root, a folder that holds the project or the home folder, and a path on another machine cover only themselves.
+  So a root, a folder that holds the project or the home folder, and a path on another machine or a network share
+  cover only themselves.
   A new message ends the approval, and the call is judged again.
   Approved access is not used up: a later call is judged even when it is the same, such as a second test run,
   and the model is not told about the earlier approval.

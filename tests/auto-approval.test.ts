@@ -937,7 +937,16 @@ describe('auto-approval plugin', () => {
       it('covers only the exact folder when it is broad', async () => {
         const parent = join(directory, '..');
         const windowsHome = homedir().replaceAll('/', '\\');
-        for (const folder of ['', 'D:', parent, parent.toUpperCase(), homedir(), windowsHome, 'vm:/work/sibling']) {
+        for (const folder of [
+          '',
+          'D:',
+          parent,
+          parent.toUpperCase(),
+          homedir(),
+          windowsHome,
+          'vm:/work/sibling',
+          '//server/share',
+        ]) {
           const { access, requests } = await startScript();
           assert.equal(await access(`${folder}/*`), 'allow');
           assert.equal(await access(`${folder}/*`), 'allow');
@@ -1004,6 +1013,23 @@ describe('auto-approval plugin', () => {
         assert.equal(await access('/work/sibling/*'), 'ask');
         assert.equal(await access('/work/sibling/src/*'), 'ask');
         assert.equal(requests.length, 1);
+      });
+
+      it('stays refused for the same call later in the turn, and later judgments know of the refusal', async () => {
+        const { say, act, begin, run, requests } = await setup('no');
+        await say('Read the parser.');
+        const input = { path: '../sibling/a.txt' };
+        const read = { tool: 'read', input, action: 'external_directory', resources: ['/work/sibling/*'] };
+        assert.equal(await act(read), 'ask');
+        assert.equal(await act(read), 'ask');
+        assert.equal(requests.length, 1);
+        const other = await begin({ tool: 'read', input: { path: '../other/a.txt' } });
+        const source = { type: 'tool', messageID: other.messageID, id: other.id };
+        const request = { sessionID: 'session', action: 'external_directory', resources: ['/work/other/*'] };
+        await run('permission.evaluate', { ...request, effect: 'ask', source });
+        assert.equal(requests.length, 2);
+        assert.ok(requests[1].prompt.includes('"approved":false'));
+        assert.ok(requests[1].prompt.includes('/work/sibling/*'));
       });
 
       it('is judged again after a new message, and ends with the turn', async () => {

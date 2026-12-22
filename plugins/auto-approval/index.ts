@@ -288,11 +288,11 @@ const unify = (path: string): string => path.replaceAll('\\', '/').toLowerCase()
 
 /**
  * Folder paths of `resources` whose subfolders an approval covers. A request for one file names its whole folder, so a
- * root, a folder that holds the project or the home folder, and a path on another machine cover only themselves.
+ * root, a folder that holds the project or the home folder, and a network path cover only themselves.
  */
 const folderPrefixes = (resources: readonly string[], project: string): string[] => {
   const isBroad = (folder: string): boolean =>
-    /^(?:[a-z]:)?\/$|^[^/]{2,}:/.test(folder) ||
+    /^(?:[a-z]:)?\/$|^\/\/|^[^/]{2,}:/.test(folder) ||
     [project, homedir()].some((path) => unify(`${path}/`).startsWith(folder));
   return resources
     .filter((resource) => /[/\\]\*$/.test(resource))
