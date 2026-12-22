@@ -5,8 +5,7 @@
     {
       "package": "./plugins/auto-approval",
       "options": {
-        "model": "anthropic/claude-sonnet-5-6#medium",
-        "log": "~/.local/share/opencode/auto-approval.jsonl"
+        "model": "anthropic/claude-sonnet-5-6#medium"
       }
     }
   ],
