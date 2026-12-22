@@ -10,7 +10,7 @@ type Callback = (event: never) => Promise<void> | void;
 export const setupPlugin = async (
   plugin: Plugin.Plugin,
   directory = '/project',
-  domains: Partial<Record<'session' | 'experimental' | 'options', Record<string, unknown>>> = {},
+  domains: Partial<Record<'session' | 'experimental' | 'event' | 'options', Record<string, unknown>>> = {},
 ) => {
   const hooks = new Map<string, Callback[]>();
   const registration = { dispose: async () => {} };
@@ -27,6 +27,7 @@ export const setupPlugin = async (
     permission: domain('permission'),
     session: { ...domain('session'), ...domains.session },
     experimental: domains.experimental,
+    event: domains.event,
     shell: domain('shell'),
     tool: domain('tool'),
   } as unknown as Plugin.Context;

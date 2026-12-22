@@ -67,7 +67,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   `gh api` asks again for `-X`, `--method`, `-f`, `-F`, and `--input`.
   The `-f` rule also matches `--field`, `--raw-field`, and `-f` inside a path such as `contents/my-feature.md`.
   A `-X GET` read and a GraphQL query with `-f` also ask.
-- `plugins/push-approval/` can approve a plain `git push` that would ask.
+- `plugins/auto-approval/` can approve an action that would ask, when the user's messages requested it.
   See "Plugin contracts" before you change the push rules.
 - Local Git work runs without approval:
   commits, amends, rebases, merges, stashes, branch and tag changes, and worktrees.
@@ -322,36 +322,99 @@ Keep its phrase list narrow to avoid false positives.
 `off` disables the guard, and any other value blocks only leaks.
 Comment detection is heuristic, not a parser.
 
-`plugins/push-approval/` answers the `git push` prompt for the user when their own messages asked for the push.
-Its permission `evaluate` hook sends the messages, the push, and the branch to a small model
-through `experimental.generate.text`.
-Do not send the rest of the shell call: an agent writes commit messages and other text in it.
+`plugins/auto-approval/` answers a permission prompt for the user when their own messages asked for the action.
+Its permission `evaluate` hook sends the messages and the action to a model through `experimental.generate.text`.
 Keep the judgment of the messages in that model, not in phrase lists.
 Keep the limits in code, because a model can be wrong or misled:
-only an `ask` can change, only to `allow`, and only for one plain push of the current branch or `HEAD`
-from the session directory, with commit and output commands around it.
-Forced, deleting, mirroring, tag, `src:dst`, URL, and hook-skipping pushes always ask.
+only an `ask` can change, and only to `allow`. Deny rules run before the hook, so the model never sees a denied action.
+An error, a timeout, an unclear answer, or a message that arrives during a judgment keeps the prompt.
+Agents write the prompts of child sessions, and with Code Mode they can prompt any session.
+Both reach the `prompt` hook. Child sessions always ask, and prompts with `sessionOrigin` metadata are ignored.
+OpenCode writes the prompt of the memory maintenance session from stored conversations, so that session always asks.
+Prompts with other metadata can set limits but cannot request an action.
+Do not shorten the history: a cut could remove an instruction not to act. Above the size limit the action asks.
+
+A `git push` has stricter limits than other actions.
+The model sees the messages, the push, and the branch.
+Do not send the rest of the shell call: an agent writes commit messages and other text in it.
+Only one plain push of the current branch or `HEAD` from the session directory can be approved,
+with commit and output commands around it.
+Forced, deleting, mirroring, tag, `src:dst`, URL, and hook-skipping pushes always ask,
+and so does a push combined with any other command.
 Permission resources leave out `export`, literal `cd` targets, and the `workdir` argument,
-so the plugin records the full shell call in `execute.before`
+so the plugin takes the full shell call from `execute.before`
 and asks when the resources do not cover all of it.
 They also list commands inside substitutions,
 so the push must be listed once and outside the other commands.
-Agents write the prompts of child sessions, and with Code Mode they can prompt any session.
-Both reach the `prompt` hook. Child sessions always ask, and prompts with `sessionOrigin` metadata are ignored.
-Prompts with other metadata can set limits but cannot request a push.
 Any push, also one that the user approves by hand or that a child session runs, uses up the messages before it.
-Later judgments see used messages only as limits. A message that arrives during a judgment keeps the prompt.
-Do not shorten the history: a cut could remove an instruction not to push. Above the size limit the push asks.
+Later push judgments see used messages only as limits.
+Shell text with `git` before `push` that the push pattern does not know, such as `sudo git push` or `Git push`,
+always asks, so no push reaches the judgment for other actions.
+This also catches other commands with those two words, such as `git stash push`.
+
+For any other action the model must see the whole tool call, which the agent wrote,
+so its instructions tell it to treat that text as data. This path has fewer limits in code:
+
+- Only typed messages of the current turn can request an action. Earlier messages only set limits.
+  A turn starts with the first message after the turn before it ended, and with each prompt that the user did not type.
+- A turn ends when the session goes idle, is interrupted, or fails, and when the user rejects a request.
+  Nothing is approved from then until the next message, also when background work or an agent wakes the session.
+  The `experimental.idle` hook reports idle. It does not run after an interruption or a failure,
+  and no tool hook runs after a rejection without feedback, so the plugin also reads those three from the event stream.
+  The plugin reads the stream again after it ends or fails, and the log notes the loss.
+  A rejection or an interruption also uses up the messages for a push.
+  A message that the user sends just before they interrupt belongs to the turn that the interruption ends.
+  A call that was left to the user and ends with an error ends the turn as well.
+  A rejection with feedback is such an error. So is a tool failure, such as a missing file, after the user approved.
+- After one request of a call was left to the user, later requests of that call ask.
+  A script can catch a rejection and try another way before the reply reaches the plugin.
+- A request that is left to the user ends the turn of every session that its session works for:
+  its parents, and the sessions that sent it a prompt, which `sessionOrigin` names.
+  A script of such a session can wait for the other session and go on after the user rejects that request.
+  When a parent cannot be read, the turn of every other session ends.
+- A request that is left to the user also ends the turn of every other session,
+  unless a message that the user typed started the work of its session and that work has not stopped.
+  The session at the top of the parents decides this. It must have a typed message in its current turn,
+  must not be the memory maintenance session, and must not have gone idle, been interrupted, failed
+  or had a request rejected since that turn began.
+  An agent can set up an automation that prompts or wakes another session, and OpenCode runs no `prompt` hook for it,
+  so no link to the session behind it exists.
+  The cost: each request that asks in an unattended session, such as memory maintenance or a scheduled automation,
+  stops approvals in the user's other sessions until their next message there.
+  So does a further request that asks in a session after the user rejected one of its requests.
+  So does a request of a background subagent that still works after its parent went idle.
+  The rule does not cover an automation that steers a session while the user's own work runs there.
+  The agent would need that session's ID.
+- Judgments of one session run one at a time, and the model sees the actions that it judged earlier in the turn.
+- The same action is judged once in a turn, and a turn has at most 20 judgments.
+  Only identical actions count as the same.
+- A permission request names its tool call. A Code Mode request names the script instead.
+  A script can also read and write files itself, and such a request looks the same as one from its tool calls.
+  The model therefore judges the script, and the same request of one script is judged once.
+  A shell request also shows the script's running shell call that contains its resources,
+  and asks when no call or several different calls do.
+- A request without a known running call asks.
+
+One call can raise several requests, such as `external_directory` and then `shell`. Each is judged.
+
 Messages are held in memory only, so a server restart or a fork drops them, including limits.
-Known limits: pasted text and the text of a custom command are part of the user's message,
-and only the model's instructions separate pasted text from their own words.
+Known limits: pasted text, the text of a custom command, and the text of an MCP prompt command, which a third party
+writes, are part of the user's message. Only the model's instructions separate such text from their own words.
 Undoing a message does not remove it.
-The plugin does not see answers to the `question` tool or a plain `/goal`.
+The plugin does not see answers to the `question` tool or a plain `/goal`,
+and the model does not see what the agent said, so a bare "yes" requests nothing.
 An agent that calls the OpenCode server directly from the shell is not detected.
 Git configuration, such as `remote.<name>.push` or `push.followTags`, can change what a plain push does.
 The `model` option of its `opencode.jsonc` entry sets the model. Without the option, the plugin does nothing.
 A malformed model fails the plugin at startup, which only the OpenCode log shows.
+The `log` option names a file that receives each decision about an action that would ask, as JSON lines:
+the reason, and the request to the model and its answer when the model was asked.
+Give an absolute path or one that starts with `~/`.
+The file holds the user's messages and whole tool calls, which can include file contents and secrets in commands.
+Above 5 MB the file moves to `<name>.old`.
 Native tests use the mock provider, so they do not show how well a real model judges messages.
+`tests/auto-approval-turns.native.ts` starts a server, because only a server sends the events for a rejection
+and an interruption. It fails when OpenCode changes those event names or their data.
 
 The `/inspect-config` and `/inspect-context` panels are TUI plugins
 in `plugins/effective-config/` and `plugins/context-inspector/`.
