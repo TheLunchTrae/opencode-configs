@@ -382,6 +382,9 @@ so its instructions tell it to treat that text as data. This path has fewer limi
   The cost: each request that asks in an unattended session, such as memory maintenance or a scheduled automation,
   stops approvals in the user's other sessions until their next message there.
   So does a further request that asks in a session after the user rejected one of its requests.
+  So does a request of a background subagent that still works after its parent went idle.
+  The rule does not cover an automation that steers a session while the user's own work runs there.
+  The agent would need that session's ID.
 - Judgments of one session run one at a time, and the model sees the actions that it judged earlier in the turn.
 - The same action is judged once in a turn, and a turn has at most 20 judgments.
   Only identical actions count as the same.
