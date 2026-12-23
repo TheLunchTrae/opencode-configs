@@ -22,6 +22,7 @@ import { promisify } from 'node:util';
 // decision about an action that would ask, one JSON object per line.
 
 interface UserMessage {
+  readonly id: string;
   readonly text: string;
   // Counts turns of the session. Only messages of the current turn can request an action other than a push.
   readonly turn: number;
@@ -40,6 +41,12 @@ interface ToolCall {
   readonly input: unknown;
 }
 
+// The tool call that raised a permission request.
+interface Source {
+  readonly messageID: string;
+  readonly id: string;
+}
+
 // An action other than a push that reached the model in the current turn.
 interface Judgment {
   // Identifies the action. The same action is judged once in a turn.
@@ -47,20 +54,25 @@ interface Judgment {
   // What later judgments of the turn are told about this action.
   readonly summary: unknown;
   readonly permission: string;
-  readonly approved: boolean;
+  readonly source: Source;
+  // By the model, or for an action other than folder access also by the user.
+  approved: boolean;
   readonly access?: FolderAccess;
 }
 
 // Approved access to folders outside the project. It holds for the rest of the call that asked, until a new message.
 interface FolderAccess {
-  readonly source: { readonly messageID: string; readonly id: string };
-  readonly messageCount: number;
+  readonly revision: number;
   readonly resources: readonly string[];
   readonly prefixes: readonly string[];
 }
 
 interface SessionState {
-  readonly messages: UserMessage[];
+  messages: UserMessage[];
+  // Messages that the user undid. Undoing can be taken back until the next message.
+  undone: UserMessage[];
+  // Changes with the messages and when the user stops the work. A judgment only holds while it stays the same.
+  revision: number;
   readonly calls: Map<string, ToolCall>;
   turn: number;
   // The turn ended: the session went idle, was interrupted or failed, or the user rejected a request. Nothing is
@@ -71,7 +83,7 @@ interface SessionState {
   stopped: boolean;
   judgments: Judgment[];
   // The sources of the requests of this turn that were left to the user.
-  left: { readonly id: string; readonly messageID: string }[];
+  left: Source[];
   // Actions other than pushes are judged one at a time, so each judgment knows the outcomes before it.
   queue: Promise<unknown>;
 }
@@ -88,7 +100,7 @@ interface Evaluation {
   readonly sessionID: string;
   readonly action: string;
   readonly resources: readonly string[];
-  readonly source?: { readonly messageID: string; readonly id: string };
+  readonly source?: Source;
   readonly effect: string;
 }
 
@@ -106,6 +118,8 @@ const MAX_LOG_BYTES = 5_000_000;
 // The tool that runs a Code Mode script. Permission requests of the script's calls name the script as their source.
 const CODE_MODE_TOOL = 'execute';
 const FOLDER_ACCESS = 'external_directory';
+// The tools that an agent stops another session with.
+const STOP_TOOLS = new Set(['cancel', 'opencode_session_interrupt']);
 
 // Options that do not change what a push overwrites, deletes, or skips. Forced, deleting, mirroring, tag, and
 // hook-skipping pushes are missing on purpose, so they always ask.
@@ -122,43 +136,116 @@ const ANY_PUSH = new RegExp(
 // Shell text that may push in a form that ANY_PUSH does not know, such as `sudo git push` or `Git push`. Such a
 // command always asks, so that only checked pushes can be approved.
 const MAYBE_PUSH = /\bgit\b.+\bpush\b/is;
+// Text with `git` and a separate word `push`, also as quoted arguments in a script, and commands that only mention them.
+const PUSH_WORD = /\bgit(?:\.exe)?["']?[\s"'\\](?:.*[\s"'\\])?push(?=$|[\s"'\\;&|<>)`])/is;
+const PUSH_MENTION = /^(?:git (?:-\S+ )*(?:stash push|grep)|e?grep|rg)(?:\s|$)/;
 // Commands that agents combine with a push and that cannot change which repository or branch it uses.
 const COMPANION =
   /^(?:git (?:add|commit|status|log|diff|show|rev-parse|branch --show-current)|echo|cat|head|tail|true)(?:\s|$)/;
 
+/**
+ * A heredoc whose text the shell takes literally: the tag has quotes, or the text has no character that the shell
+ * expands. `name` keeps the group names apart.
+ */
+const heredoc = (name: string): string =>
+  String.raw`<<(?:(?<${name}Quote>['"])(?<${name}Tag>\w+)\k<${name}Quote>\n(?:(?!\k<${name}Tag>).*\n)*\k<${name}Tag>|` +
+  String.raw`(?<${name}Bare>\w+)\n(?:(?!\k<${name}Bare>)[^$\x60\\\r\n]*\n)*\k<${name}Bare>)`;
+
+// The shell text that a push can share a call with: spaces, discarded output, separators, words, and a literal heredoc
+// at the end of its line. A double-quoted word can hold variables, a commit message as `$(cat <<'EOF' ... EOF)`, and
+// the name of the current commit or branch. Bash can end that message at any line that starts with the tag. Shells
+// disagree about an escaped quote in `$'...'`. All other text, such as another substitution, `${...}`, a subshell, a
+// comment, or a redirection to a file, is not known.
+const MESSAGE = String.raw`\$\(cat ${heredoc('message')}\n[ \t\n]*\)`;
+const CURRENT = String.raw`\$\(git (?:rev-parse(?: [\w@~^-]+)+|branch --show-current)\)`;
+const QUOTED =
+  String.raw`\$'(?:[^'\\]|\\[^'])*'|'[^']*'|` +
+  String.raw`"(?:[^"\\$\x60]|\\[\s\S]|\$(?!(?:\\\n)*[({[])|${MESSAGE}|${CURRENT})*"`;
+const SHELL_TOKEN = new RegExp(
+  String.raw`(?:\\\n)*[ \t](?:[ \t]|\\\n)*|(?:2>&1|[12&]?>\x20?/dev/null)(?=[\s;&|]|$)|${heredoc('input')}(?=\n|$)|` +
+    String.raw`(?<separator>&&|\|\||[;&|\n])|(?<word>(?:[\p{L}\p{N}\w./:=,@%+~^*?![\]\-]|\$[\w?]+|\\.|${QUOTED})+)`,
+  'uy',
+);
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
-const isPush = (command: string): boolean => /^git push(?:\s|$)/.test(command);
+/** The IDs that a call of a tool in STOP_TOOLS names. */
+const stopTargets = (tool: string, input: unknown): unknown[] =>
+  STOP_TOOLS.has(tool) && isRecord(input) ? [input.sessionID, input.ids].flat() : [];
 
-/** True for a push without risky options whose target, if named, is `branch` or HEAD. */
-const isPlainPush = (command: string, branch: string): boolean => {
-  const words = command
-    .replace(/\s+2>(?:&1|\/dev\/null)$/, '')
-    .split(/\s+/)
-    .slice(2);
-  const targets = words.filter((word) => !PUSH_OPTIONS.has(word));
+/**
+ * The words of each command in shell text, or undefined for text outside the small part of the syntax that SHELL_TOKEN
+ * knows. Permission resources cannot replace this: OpenCode leaves out parts that can change what a push does, such as
+ * `export GIT_DIR=...` and `cd <dir>`, and can end a heredoc at another line than the shell.
+ */
+const parseShell = (text: string): string[][] | undefined => {
+  const commands: string[][] = [[]];
+  let index = 0;
+  while (index < text.length) {
+    SHELL_TOKEN.lastIndex = index;
+    const groups: Record<string, string | undefined> | undefined = SHELL_TOKEN.exec(text)?.groups;
+    if (groups === undefined) {
+      return undefined;
+    }
+    index = SHELL_TOKEN.lastIndex;
+    if (groups.word !== undefined) {
+      commands.at(-1)?.push(groups.word);
+    } else if (groups.separator !== undefined) {
+      commands.push([]);
+    }
+  }
+  return commands.filter((words) => words.length > 0);
+};
+
+/**
+ * True for a companion command. `git log`, `git diff`, and `git show` can write any file with `--output`, such as the
+ * Git configuration, so they cannot have that option or a word that the shell expands. `git branch --show-current`
+ * takes no other words, because `--no-show-current` turns it into a command that can rename the branch.
+ */
+const isCompanion = (words: readonly string[]): boolean => {
+  const command = words.join(' ');
+  const isExpanded = (word: string): boolean => /[$*?[\n]/.test(word) && !/^'[^']*'$/.test(word);
+  const mayWrite = words.some((word) => isExpanded(word) || word.replace(/["'\\]/g, '').startsWith('--ou'));
   return (
-    targets.length <= 2 &&
-    targets.slice(0, 1).every((word) => REMOTE.test(word)) &&
-    targets.slice(1).every((word) => word === 'HEAD' || word === branch)
+    COMPANION.test(command) &&
+    !(mayWrite && /^git (?:log|diff|show)\s/.test(command)) &&
+    !/^git branch --show-current\s/.test(command)
   );
 };
 
 /**
- * True when the call is one push and companion commands, and nothing else. OpenCode leaves out parts that can change
- * what the push does, such as `export GIT_DIR=...` and `cd <dir>`, so any other text keeps the prompt. It also lists
- * commands inside a substitution, so the push must be listed once and remain after the companions are removed.
+ * True for a resource that may push. A commit message or a search with these words does not count, but only when the
+ * resource is a single command. OpenCode can list several commands as one when it misreads the end of a heredoc.
  */
-const isPushOnly = (resources: readonly string[], push: string, command: string): boolean => {
-  const companions = resources.filter((resource) => resource !== push);
-  const rest = companions
-    .toSorted((first, second) => second.length - first.length)
-    .reduce((text, companion) => text.replace(companion, () => ' '), command);
+const mayPush = (resource: string): boolean =>
+  PUSH_WORD.test(resource) &&
+  !((COMPANION.test(resource) || PUSH_MENTION.test(resource)) && parseShell(resource)?.length === 1);
+
+/** The words of the push in shell text that is one push and companion commands, and nothing else. */
+const findOnlyPush = (text: string): string[] | undefined => {
+  const commands = parseShell(text) ?? [];
+  const isPush = ([program, subcommand]: string[]): boolean => program === 'git' && subcommand === 'push';
+  const pushes = commands.filter(isPush);
+  const others = commands.filter((words) => !isPush(words));
+  return pushes.length === 1 && others.every(isCompanion) ? pushes[0] : undefined;
+};
+
+/** True when `push` is the only resource that is no companion. OpenCode finds them with a shell parser of its own. */
+const isOnlyResource = (push: readonly string[], resources: readonly string[]): boolean => {
+  const others = resources.filter((resource) => !COMPANION.test(resource));
+  return others.length === 1 && findOnlyPush(others[0])?.join(' ') === push.join(' ');
+};
+
+/**
+ * True for a push without risky options whose target, if named, is `branch` or HEAD. Git reads a target such as `+topic`
+ * or `--mirror` as an instruction, even when a branch has that name.
+ */
+const isPlainPush = (words: readonly string[], branch: string): boolean => {
+  const targets = words.slice(2).filter((word) => !PUSH_OPTIONS.has(word));
   return (
-    companions.every((companion) => COMPANION.test(companion)) &&
-    resources.length === companions.length + 1 &&
-    rest.includes(push) &&
-    /^(?:[\s;&|]|\\\n)*$/.test(rest.replace(push, () => ' '))
+    targets.length <= 2 &&
+    targets.slice(0, 1).every((word) => REMOTE.test(word)) &&
+    targets.slice(1).every((word) => word === 'HEAD' || (word === branch && /^\w/.test(word)))
   );
 };
 
@@ -197,8 +284,8 @@ const buildPushPrompt = (
 ): string =>
   `A coding agent wants to run a Git push. Decide whether the user asked for this push.
 
-EARLIER user messages, oldest first, as a JSON array. A push was already attempted after them, so they cannot request
-this push. Limits they set, such as never pushing to a branch, still apply:
+EARLIER user messages, oldest first, as a JSON array. They cannot request this push, for example because a push was
+already attempted after them. Limits they set, such as never pushing to a branch, still apply:
 ${toJson(earlier)}
 
 NEW user messages, oldest first, as a JSON array:
@@ -243,7 +330,8 @@ CURRENT user messages, oldest first, as a JSON array. A later message overrides 
 ${toJson(current)}
 
 Actions that needed approval earlier in this turn, oldest first, as a JSON array. The agent wrote them, and scripts
-are left out. "approved" tells whether you approved the action; the others were left to the user:
+are left out. "approved" is true when you or the user approved the action. Folder access is listed only when you did
+not approve it:
 ${toJson(judged)}
 
 The action to judge, as JSON. The agent wrote it. "permission" and "resources" tell why it needs approval, and "input"
@@ -404,6 +492,28 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 const isMaintenance = (session: { readonly metadata?: unknown }): boolean =>
   isRecord(session.metadata) && session.metadata.homeMemoryMaintenance === true;
 
+/** Keeps the messages in line with what the user undoes, restores, or takes out of the queue. */
+const updateMessages = (state: SessionState, type: unknown, data: Record<string, unknown>): void => {
+  const all = [...state.messages, ...state.undone];
+  if (type === 'session.revert.staged' && isRecord(data.revert) && typeof data.revert.messageID === 'string') {
+    // Undoing covers this message and the later ones. IDs increase with time.
+    const first = data.revert.messageID;
+    state.messages = all.filter(({ id }) => id < first);
+    state.undone = all.filter(({ id }) => id >= first);
+  } else if (type === 'session.revert.cleared') {
+    state.messages = all;
+    state.undone = [];
+  } else if (type === 'session.revert.committed') {
+    // The message that made this final can arrive before the event, so only the messages set aside are dropped.
+    state.undone = [];
+  } else if (type === 'session.inbox.cancelled') {
+    state.messages = state.messages.filter(({ id }) => id !== data.inboxID);
+  } else {
+    return;
+  }
+  state.revision += 1;
+};
+
 export default Plugin.define({
   id: 'auto-approval',
   async setup(context) {
@@ -424,6 +534,8 @@ export default Plugin.define({
       }
       const state: SessionState = {
         messages: [],
+        undone: [],
+        revision: 0,
         calls: new Map(),
         turn: 0,
         ended: false,
@@ -451,10 +563,14 @@ export default Plugin.define({
     };
 
     const markUsed = (sessionID: string): void => {
-      for (const message of sessions.get(sessionID)?.messages ?? []) {
+      const state = sessions.get(sessionID);
+      for (const message of [...(state?.messages ?? []), ...(state?.undone ?? [])]) {
         message.used = true;
       }
     };
+
+    // Sessions that an agent stopped with a tool, which says nothing about what the user wants.
+    const stoppedByAgent = new Set<unknown>();
 
     const { log } = context.options;
     const logFile = typeof log === 'string' && log !== '' ? log.replace(/^~(?=[/\\])/, () => homedir()) : undefined;
@@ -501,7 +617,17 @@ export default Plugin.define({
       }
     };
 
+    /** Drops what a session's messages requested, because the user stopped its work. Limits in them stay. */
+    const withdraw = (sessionID: string): void => {
+      const state = sessions.get(sessionID);
+      if (state !== undefined) {
+        state.revision += 1;
+        markUsed(sessionID);
+      }
+    };
+
     await context.session.hook('prompt', (event) => {
+      stoppedByAgent.delete(event.sessionID);
       // Code Mode lets an agent prompt a session, and OpenCode records which session such a prompt came from. Such a
       // prompt does not start a turn, so nothing is approved when it wakes a session whose turn ended.
       if (event.metadata !== undefined && 'sessionOrigin' in event.metadata) {
@@ -522,7 +648,10 @@ export default Plugin.define({
         state.judgments = [];
         state.left = [];
       }
-      state.messages.push({ text: event.prompt.text, turn: state.turn, typed, used: false });
+      // A new message makes undoing final, and the event for that can be missed. Undone messages then only set limits.
+      state.undone = state.undone.map((message) => ({ ...message, typed: false, used: true }));
+      state.messages.push({ id: event.messageID, text: event.prompt.text, turn: state.turn, typed, used: false });
+      state.revision += 1;
       if (!typed) {
         markUsed(event.sessionID);
       }
@@ -547,34 +676,35 @@ export default Plugin.define({
       endTurn(event.sessionID, 'stop');
     });
 
-    const endOtherTurns = (sessionID: string): void => {
-      for (const other of sessions.keys()) {
-        if (other !== sessionID) {
-          endTurn(other, 'elsewhere');
-        }
-      }
-    };
+    const othersThan = (sessionID: string): string[] => [...sessions.keys()].filter((other) => other !== sessionID);
 
     /**
-     * Ends the turns of the sessions that a session works for: its parents, and the sessions that sent it a prompt.
-     * The user may reject a request of the session, and a script of those sessions can go on before that reply is
-     * known here. When a parent cannot be read, the turn of every other session ends.
+     * The sessions that a session works for: its parents, and the sessions that sent it a prompt. `complete` is false
+     * when one of them cannot be read, so that its own parents are not known.
      */
-    const endLinkedTurns = async (sessionID: string): Promise<void> => {
-      const seen = new Set([sessionID]);
-      try {
-        for (const current of seen) {
-          const { parentID } = await lookUp(current);
-          for (const linked of [parentID, ...(origins.get(current) ?? [])]) {
-            if (linked !== undefined && !seen.has(linked)) {
-              seen.add(linked);
-              endTurn(linked, 'elsewhere');
-            }
+    const linkedTo = async (sessionID: string): Promise<{ linked: string[]; complete: boolean }> => {
+      const linked = new Set([sessionID]);
+      let complete = true;
+      for (const current of linked) {
+        const session = await lookUp(current).catch(() => undefined);
+        complete &&= session !== undefined;
+        for (const id of [session?.parentID, ...(origins.get(current) ?? [])]) {
+          if (id !== undefined) {
+            linked.add(id);
           }
         }
-      } catch {
-        endOtherTurns(sessionID);
       }
+      linked.delete(sessionID);
+      return { linked: [...linked], complete };
+    };
+
+    const linkedOrOthers = async (sessionID: string): Promise<string[]> => {
+      const { linked, complete } = await linkedTo(sessionID);
+      return complete ? linked : othersThan(sessionID);
+    };
+
+    const endElsewhere = (sessionID: string): void => {
+      endTurn(sessionID, 'elsewhere');
     };
 
     /**
@@ -603,33 +733,51 @@ export default Plugin.define({
       return false;
     };
 
-    /** Ends the turn after a server event that no hook reports. */
-    const onEvent = (event: unknown): void => {
+    /** Handles a server event that no hook reports. */
+    const onEvent = async (event: unknown): Promise<void> => {
       if (!isRecord(event) || !isRecord(event.data) || typeof event.data.sessionID !== 'string') {
         return;
       }
-      const { sessionID, reply } = event.data;
-      const rejected = event.type === 'permission.replied';
-      if (rejected && reply !== 'reject') {
-        return;
+      const { type, data } = event;
+      const { sessionID } = event.data;
+      const isRejection = type === 'permission.replied' && data.reply === 'reject';
+      const isInterruption = type === 'session.execution.interrupted';
+      if (isRejection || isInterruption || type === 'session.execution.failed') {
+        endTurn(sessionID, isRejection ? 'reject' : 'stop');
+        withdraw(sessionID);
       }
-      endTurn(sessionID, rejected ? 'reject' : 'stop');
-      // A push that was requested before the user stopped the work needs a new request.
-      markUsed(sessionID);
-      if (rejected) {
-        endLinkedTurns(sessionID).catch(() => undefined);
+      if (isRejection || (isInterruption && data.reason === 'user' && !stoppedByAgent.delete(sessionID))) {
+        // The sessions above can go on after the user stopped this one. Deleting a session interrupts it too, and then
+        // it cannot be read. That says nothing about other sessions.
+        const linked = isRejection ? await linkedOrOthers(sessionID) : (await linkedTo(sessionID)).linked;
+        for (const id of linked) {
+          endElsewhere(id);
+          withdraw(id);
+        }
+      }
+      const state = sessions.get(sessionID);
+      if (state !== undefined) {
+        updateMessages(state, type, data);
       }
     };
 
     // The idle hook does not run after an interruption or a failure, and no tool hook runs after a plain rejection.
     // While the event stream is down, a turn still ends at idle and after a failed call that was left to the user.
     const watch = async (): Promise<never> => {
-      const types = ['permission.replied', 'session.execution.interrupted', 'session.execution.failed'] as const;
+      const types = [
+        'permission.replied',
+        'session.execution.interrupted',
+        'session.execution.failed',
+        'session.revert.staged',
+        'session.revert.cleared',
+        'session.revert.committed',
+        'session.inbox.cancelled',
+      ] as const;
       for (let lost = false; ;) {
         try {
           for await (const event of context.event.subscribe({ types })) {
             lost = false;
-            onEvent(event);
+            onEvent(event).catch(() => undefined);
           }
         } catch {
           // Read again below.
@@ -648,9 +796,19 @@ export default Plugin.define({
     await context.tool.hook('execute.before', (event) => {
       const { id, messageID, tool, codemode, input } = event;
       stateOf(event.sessionID).calls.set(id, { id, messageID, tool, codemode, input });
+      // A session that goes on working was not stopped.
+      stoppedByAgent.delete(event.sessionID);
+      for (const target of stopTargets(tool, input)) {
+        stoppedByAgent.add(target);
+      }
     });
 
     await context.tool.hook('execute.after', (event) => {
+      if (event.status !== 'completed') {
+        for (const target of stopTargets(event.tool, event.input)) {
+          stoppedByAgent.delete(target);
+        }
+      }
       const state = sessions.get(event.sessionID);
       if (state === undefined) {
         return;
@@ -664,40 +822,49 @@ export default Plugin.define({
       if (event.status === 'error' && wasLeft) {
         state.ended = true;
       }
+      if (event.status === 'completed') {
+        // The user approved what the model did not. A script can also complete after a rejection, which ends the turn.
+        for (const judgment of state.judgments) {
+          const { source, permission } = judgment;
+          judgment.approved ||=
+            permission !== FOLDER_ACCESS && source.id === event.id && source.messageID === event.messageID;
+        }
+      }
     });
 
-    /** Approves a push that the user's messages requested, when it is a plain push of the current branch. */
-    const judgePush = async (event: Evaluation, state: SessionState): Promise<Verdict> => {
-      const earlier = state.messages.filter(({ used }) => used).map(({ text }) => text);
-      const recent = state.messages.filter(({ used }) => !used).map(({ text }) => text);
-      // Marked for every push, also one that the user or a rule approves, and before the first await. One request
-      // therefore cannot cover a second or a parallel push.
-      markUsed(event.sessionID);
+    /**
+     * Approves a push that `requests` asked for, when it is a plain push of the current branch. `revision` is the one
+     * that the requests were read at.
+     */
+    const judgePush = async (
+      event: Evaluation,
+      state: SessionState,
+      requests: readonly UserMessage[],
+      revision: number,
+    ): Promise<Verdict> => {
+      const earlier = state.messages.filter((message) => !requests.includes(message)).map(({ text }) => text);
+      const recent = requests.map(({ text }) => text);
       const call = findShellCall(state, event);
       const shell = call === undefined ? undefined : shellInput(call);
       const session = await context.session.get({ sessionID: event.sessionID });
       if (session.parentID !== undefined) {
-        // An agent writes the prompt of a child session, so its text is not the user's request. The push can be
-        // the one that the user requested in the parent session.
-        markUsed(session.parentID);
+        // An agent writes the prompt of a child session, so its text is not the user's request.
         return keep('a child session');
-      }
-      if (event.effect !== 'ask') {
-        return keep('a rule settled the push');
       }
       if (isMaintenance(session)) {
         return keep('the memory maintenance session');
       }
-      const { directory } = session.location;
-      const push = event.resources.find(isPush);
-      if (shell === undefined || push === undefined) {
+      if (shell === undefined) {
         return keep('no running shell call matches the push');
       }
       if (recent.length === 0) {
         return keep('no message since the last push');
       }
+      const { directory } = session.location;
+      const push = findOnlyPush(shell.command);
       if (
-        !isPushOnly(event.resources, push, shell.command) ||
+        push === undefined ||
+        !isOnlyResource(push, event.resources) ||
         resolve(directory, shell.workdir ?? '.') !== resolve(directory)
       ) {
         return keep('the push runs with other commands or in another directory');
@@ -708,35 +875,35 @@ export default Plugin.define({
       }
       // Only the checked push goes to the model. The rest of the call, such as a commit message, is text that the
       // agent wrote.
-      const verdict = await ask(buildPushPrompt(earlier, recent, push, branch));
-      // A message that arrived during the judgment may withdraw the request.
-      return verdict.approved && !state.messages.every(({ used }) => used)
-        ? { ...verdict, approved: false, reason: 'a message arrived during the judgment' }
+      const verdict = await ask(buildPushPrompt(earlier, recent, push.join(' '), branch));
+      // A message can withdraw the request during the judgment, and a parallel call can change the branch.
+      return verdict.approved && ((await currentBranch(directory)) !== branch || state.revision !== revision)
+        ? { ...verdict, approved: false, reason: 'the messages, the work, or the branch changed during the judgment' }
         : verdict;
     };
 
     /** Approves an action that the user's typed messages of the current turn requested. */
     const judgeAction = async (event: Evaluation, state: SessionState, arrival: number): Promise<Verdict> => {
       const described = describeAction(state, event);
-      const { turn } = state;
-      const count = state.messages.length;
+      const { turn, revision } = state;
       const isCurrent = (message: UserMessage): boolean => message.typed && message.turn === turn;
       const current = state.messages.filter(isCurrent).map(({ text }) => text);
       const earlier = state.messages.filter((message) => !isCurrent(message)).map(({ text }) => text);
-      // A message that arrives may withdraw the request, and the end of the turn ends it.
-      const changed = (): boolean => state.ended || state.turn !== turn || state.messages.length !== count;
+      // A message can withdraw the request, and the end of the turn ends it.
+      const changed = (): boolean => state.ended || state.revision !== revision;
       if (state.ended) {
         return keep('the turn ended and the user sent no new message');
       }
-      if (described === undefined) {
+      const { source } = event;
+      if (described === undefined || source === undefined) {
         return keep('no running tool call matches the request');
       }
       if (described.shellText.some((text) => MAYBE_PUSH.test(text))) {
         return keep('a command that may be a Git push in a form that is never approved');
       }
       // A script can catch a rejection and go on before the reply is known here.
-      const { source } = event;
-      if (state.left.some(({ id, messageID }) => id === source?.id && messageID === source.messageID)) {
+      const isSource = ({ id, messageID }: Source): boolean => id === source.id && messageID === source.messageID;
+      if (state.left.some(isSource)) {
         return keep('an earlier request of this call was left to the user');
       }
       if (current.length === 0) {
@@ -744,10 +911,8 @@ export default Plugin.define({
       }
       const isAccess = event.action === FOLDER_ACCESS;
       const granted = state.judgments
-        .map(({ access }) => access)
-        .filter((access) => access !== undefined)
-        .filter(({ source: { id, messageID } }) => id === source?.id && messageID === source.messageID)
-        .filter(({ messageCount }) => messageCount === count);
+        .filter((judgment) => isSource(judgment.source))
+        .flatMap(({ access }) => (access?.revision === revision ? [access] : []));
       const isGranted = (resource: string): boolean => granted.some((access) => isCovered(resource, access));
       if (isAccess && event.resources.length > 0 && event.resources.every(isGranted)) {
         return { approved: true, reason: 'access that was approved for this call' };
@@ -790,10 +955,8 @@ export default Plugin.define({
       if (state.turn === turn) {
         const { resources } = event;
         const access =
-          approved && isAccess && source !== undefined
-            ? { source, messageCount: count, resources, prefixes: folderPrefixes(resources, project) }
-            : undefined;
-        state.judgments.push({ key, summary: described.summary, permission: event.action, approved, access });
+          approved && isAccess ? { revision, resources, prefixes: folderPrefixes(resources, project) } : undefined;
+        state.judgments.push({ key, summary: described.summary, permission: event.action, source, approved, access });
       }
       return verdict.approved && withdrawn
         ? { ...verdict, approved: false, reason: 'a message arrived or the turn ended during the judgment' }
@@ -802,24 +965,28 @@ export default Plugin.define({
 
     await context.permission.hook('evaluate', async (event) => {
       const state = stateOf(event.sessionID);
-      const isPushRequest = event.action === 'shell' && event.resources.some((resource) => ANY_PUSH.test(resource));
-      const wouldAsk = event.effect === 'ask';
-      // A push that a rule settles still uses up the request for it.
-      if (!wouldAsk && !isPushRequest) {
+      const arrival = Date.now();
+      const isShell = event.action === 'shell';
+      const isPushRequest = isShell && event.resources.some((resource) => ANY_PUSH.test(resource));
+      const { revision } = state;
+      const requests = state.messages.filter(({ used }) => !used);
+      if (isPushRequest || (isShell && event.resources.some(mayPush))) {
+        // Any push uses up the requests, also one that the user or a rule approves. Marked before the first await, so
+        // one request cannot cover a second or a parallel push. It can be the push that a session above requested.
+        markUsed(event.sessionID);
+        (await linkedOrOthers(event.sessionID)).forEach(markUsed);
+      }
+      if (event.effect !== 'ask') {
         return;
       }
-      const arrival = Date.now();
       const judging = isPushRequest
-        ? withTimeout(judgePush(event, state))
+        ? withTimeout(judgePush(event, state, requests, revision))
         : state.queue.then(() => judgeAction(event, state, arrival));
       if (!isPushRequest) {
         state.queue = judging.catch(() => undefined);
       }
       // After an error the effect stays as it was, so the user decides.
       const verdict = await judging.catch((error: unknown) => keep(messageOf(error)));
-      if (!wouldAsk) {
-        return;
-      }
       if (verdict.approved) {
         event.effect = 'allow';
       } else {
@@ -828,11 +995,12 @@ export default Plugin.define({
         }
         // Read before the turns above this session end.
         const started = await startedByUser(event.sessionID);
-        await endLinkedTurns(event.sessionID);
+        // The user may reject the request, and a script of a session above can go on before that reply is known here.
+        (await linkedOrOthers(event.sessionID)).forEach(endElsewhere);
         // Something other than the user started this work, such as an automation, and the session that set it up is
         // not always known. That session can go on after the user rejects this request.
         if (!started) {
-          endOtherTurns(event.sessionID);
+          othersThan(event.sessionID).forEach(endElsewhere);
         }
       }
       record({

@@ -342,11 +342,22 @@ with commit and output commands around it.
 Forced, deleting, mirroring, tag, `src:dst`, URL, and hook-skipping pushes always ask,
 and so does a push combined with any other command.
 Permission resources leave out `export`, literal `cd` targets, and the `workdir` argument,
-so the plugin takes the full shell call from `execute.before`
-and asks when the resources do not cover all of it.
-They also list commands inside substitutions,
-so the push must be listed once and outside the other commands.
-Any push, also one that the user approves by hand or that a child session runs, uses up the messages before it.
+and OpenCode can end a heredoc at another line than the shell does.
+So the plugin takes the full shell call from `execute.before`
+and reads it with a parser of its own, which knows only a small part of the shell syntax.
+Any other syntax asks, such as a comment, a redirection to a file, or a substitution
+other than the usual commit message and the name of the current commit or branch.
+The resources must show the same push and no other command that is not a commit or output command.
+`git log`, `git diff`, and `git show` ask with `--output` or with words that the shell expands,
+because that option can write the Git configuration.
+`git branch --show-current` asks with any other word, because a later option can turn it into a rename.
+The push also asks when the messages or the branch changed while the model judged it,
+or when the user stopped the work in that time.
+Any push that the plugin recognizes uses up the messages before it, also one that the user or a rule approves.
+It also uses up the messages of the sessions that its session works for:
+its parents, and the sessions that sent it a prompt, which `sessionOrigin` names.
+Shell text with `git` and a separate word `push` counts as a push,
+except in a commit message, an output command, or a search that is the only command of its resource.
 Later push judgments see used messages only as limits.
 Shell text with `git` before `push` that the push pattern does not know, such as `sudo git push` or `Git push`,
 always asks, so no push reaches the judgment for other actions.
@@ -362,16 +373,20 @@ so its instructions tell it to treat that text as data. This path has fewer limi
   The `experimental.idle` hook reports idle. It does not run after an interruption or a failure,
   and no tool hook runs after a rejection without feedback, so the plugin also reads those three from the event stream.
   The plugin reads the stream again after it ends or fails, and the log, when it is on, notes the loss.
-  A rejection or an interruption also uses up the messages for a push.
+  A rejection, an interruption, or a failure also uses up the messages for a push.
   A message that the user sends just before they interrupt belongs to the turn that the interruption ends.
   A call that was left to the user and ends with an error ends the turn as well.
   A rejection with feedback is such an error. So is a tool failure, such as a missing file, after the user approved.
 - After one request of a call was left to the user, later requests of that call ask.
   A script can catch a rejection and try another way before the reply reaches the plugin.
-- A request that is left to the user ends the turn of every session that its session works for:
-  its parents, and the sessions that sent it a prompt, which `sessionOrigin` names.
+- A request that is left to the user ends the turn of every session that its session works for.
   A script of such a session can wait for the other session and go on after the user rejects that request.
   When a parent cannot be read, the turn of every other session ends.
+  A rejection, or an interruption by the user, also ends these turns and uses up their messages for a push.
+  OpenCode reports the agent's own `cancel` and `opencode_session_interrupt` calls as interruptions by the user,
+  so the plugin remembers which sessions those calls name. A subagent of such a session is not named,
+  so its interruption still ends the turns above it.
+  Deleting a session interrupts it and usually leaves no parent to read, so that ends no other turn.
 - A request that is left to the user also ends the turn of every other session,
   unless a message that the user typed started the work of its session and that work has not stopped.
   The session at the top of the parents decides this. It must have a typed message in its current turn,
@@ -386,6 +401,8 @@ so its instructions tell it to treat that text as data. This path has fewer limi
   The rule does not cover an automation that steers a session while the user's own work runs there.
   The agent would need that session's ID.
 - Judgments of one session run one at a time, and the model sees the actions that it judged earlier in the turn.
+  It also sees which of them were approved, by itself or by the user, so that it does not approve an action twice.
+  The plugin learns that the user approved an action when its call completes.
 - The same action is judged once in a turn, and a turn has at most 20 judgments.
   Only identical actions count as the same.
 - `external_directory` requests ask for access to a folder, not for one action, so their rules differ.
@@ -409,11 +426,15 @@ One call can raise several requests, such as `external_directory` and then `shel
 Messages are held in memory only, so a server restart or a fork drops them, including limits.
 Known limits: pasted text, the text of a custom command, and the text of an MCP prompt command, which a third party
 writes, are part of the user's message. Only the model's instructions separate such text from their own words.
-Undoing a message does not remove it.
+A message that the user undoes or takes out of the queue no longer counts.
+The plugin reads this from the event stream, so it misses it while the stream is down.
+A queued message counts before the agent receives it, so a push can come earlier than the user meant.
+A message that OpenCode refuses, such as one with an unknown skill, still counts.
 The plugin does not see answers to the `question` tool or a plain `/goal`,
 and the model does not see what the agent said, so a bare "yes" requests nothing.
 An agent that calls the OpenCode server directly from the shell is not detected.
-Git configuration, such as `remote.<name>.push` or `push.followTags`, can change what a plain push does.
+Git configuration, such as `remote.<name>.push` or `push.followTags`, hooks, and the checked-out branch decide
+what a plain push does, and agents can change them without a prompt.
 The `model` option of its `opencode.jsonc` entry sets the model. Without the option, the plugin does nothing.
 A malformed model fails the plugin at startup, which only the OpenCode log shows.
 The `log` option names a file that receives each decision about an action that would ask, as JSON lines:
@@ -422,8 +443,9 @@ Give an absolute path or one that starts with `~/`.
 The file holds the user's messages and whole tool calls, which can include file contents and secrets in commands.
 Above 5 MB the file moves to `<name>.old`.
 Native tests use the mock provider, so they do not show how well a real model judges messages.
-`tests/auto-approval-turns.native.ts` starts a server, because only a server sends the events for a rejection
-and an interruption. It fails when OpenCode changes those event names or their data.
+`tests/auto-approval-turns.native.ts` and `tests/auto-approval-messages.native.ts` start a server,
+because only a server sends the events for a rejection, an interruption, an undone message, and a cancelled one.
+They fail when OpenCode changes those event names or their data.
 
 The `/inspect-config` panel is a TUI plugin in `plugins/effective-config/`.
 Its shared code is in `extensions/session-tools/` and `extensions/tui/`.
