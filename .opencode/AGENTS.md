@@ -335,7 +335,7 @@ These limits are in code, because a model can be wrong or misled:
 - Only an `ask` can change, and only to `allow`.
   Deny rules run before the hook, so the model never sees a denied action.
 - An error, a timeout, an answer other than yes, or anything the user says or declines during a judgment
-  keeps the prompt.
+  keeps the prompt. So does a message from another agent or program, but not a report such as a task result.
 - The prompts of subagent sessions and of the memory maintenance session look like the user's, but the user did not
   write them. Those sessions and forks of them always ask.
 - A request without a running tool call asks, and so does a session without a message that the user typed.
@@ -367,7 +367,8 @@ Each line tells the model who wrote it, and only the user's lines can request so
   It reads the session when the user sends a message, when a summary is prepared, and for each judgment.
   After a restart, in a fork of a compacted session, and after a session moved to another directory,
   the model sees the summary instead, so an older request then no longer counts.
-- `session.inbox.enqueued` adds messages that the agent has not received yet, because they can withdraw a request.
+- `session.inbox.enqueued` adds messages and goals that the agent has not received yet,
+  because they can withdraw a request.
   The `prompt` hook cannot add them, because it also runs for prompts that OpenCode refuses.
 - An undo removes a message from the list, and so does a compaction. The time at which the agent received the message
   tells them apart. The time at which the user sent it does not, because a message can wait during a compaction.
@@ -385,14 +386,15 @@ The model judges the whole tool call, which the agent wrote, so the prompt tells
 The call comes from `execute.before`, because other plugins can still change the stored input.
 A Code Mode request names its script, so the model sees the script with its running and finished calls.
 One call can raise several requests, such as `external_directory` and then `shell`. Each is judged.
-Access to a folder also covers the folders inside it for the rest of the call, until the user says something.
+Access to a folder also covers the folders inside it for the rest of the call,
+until the user, another agent, or a program sends a message.
 The request for `../notes.txt` names the whole parent folder.
 So a root, a folder that holds the project or the home folder, and a path on another machine or a network share
 cover only themselves.
 
 Known limits: pasted text, the text of a custom command, and the text of an MCP prompt command, which a third party
 writes, are part of the user's message. Only the model's instructions separate such text from their own words.
-A plain `/goal` is not the user's message.
+A plain `/goal` is not the user's message, so it can limit an action but not request one.
 An agent that calls the OpenCode server directly from the shell is not detected.
 The repository state is that of the project directory, also when the command works in another one.
 The prompt tells the model so. Git settings and hooks, which can change what a push does, are not shown.

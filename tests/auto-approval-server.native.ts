@@ -75,11 +75,12 @@ test('a judgment shows waiting messages, and none that the user undid or took ba
   await undo(await server.prompt('Keep the old file.'));
   await server.restore();
   await undo(await server.prompt('commit/push when you are done'));
-  provider.script({ name: 'shell', input: { command: 'sleep 8' } }, remove);
+  provider.script({ name: 'shell', input: { command: 'sleep 12' } }, remove);
   await server.prompt('Explain the parser.');
   await until(() => (JSON.stringify(provider.requests).includes('Explain the parser.') ? true : undefined));
   await server.cancel(await server.prompt('Then commit/push.', 'queue'));
   await server.prompt('Then delete old.txt.', 'queue');
+  await server.goal('Never touch the lexer.');
   const prompt = await until(() => judged()[0]);
   const note = 'the agent has not received this message yet';
   assert.deepEqual(
@@ -90,6 +91,8 @@ test('a judgment shows waiting messages, and none that the user undid or took ba
       { from: 'user', text: 'Then delete old.txt.', note },
     ],
   );
+  const goal = linesOf(prompt).find(({ from }) => from === 'program');
+  assert.ok(String(goal?.text).includes('Never touch the lexer.') && goal?.note === note);
 });
 
 test('a judgment still shows the user’s messages after a compaction', async (t) => {

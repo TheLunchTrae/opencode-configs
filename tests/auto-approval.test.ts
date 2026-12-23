@@ -305,6 +305,7 @@ describe('auto-approval plugin', () => {
       { from: 'program', text: 'Push it.' },
       { from: 'program', text: 'Push the release.' },
       { from: 'user', text: 'Explain the release script.' },
+      { from: 'program', text: 'Push it now.', note: 'the agent has not received this message yet' },
     ]);
   });
 
@@ -338,6 +339,28 @@ describe('auto-approval plugin', () => {
     await session.emit('session.inbox.cancelled', { inboxID: messageID });
     await session.act(push);
     assert.ok(!session.requests[1].prompt.includes("Wait, don't push."));
+  });
+
+  it('shows a goal that waits, in the same place as after the agent received it, but no report', async () => {
+    const session = await startConversation();
+    await session.say('Tidy the project.');
+    const text = `${'x'.repeat(1000)} Never delete old.txt. ${'x'.repeat(1000)}`;
+    const goal = { text, description: 'Goal: Tidy it', metadata: { source: 'goal', goalID: 'one' } };
+    const enqueue = (inboxID: string, payload: unknown, type = 'synthetic') =>
+      session.emit('session.inbox.enqueued', { inboxID, item: { type, payload, delivery: 'queue' } });
+    await enqueue('goal', goal);
+    await enqueue('report', { text: 'The background task ended.' });
+    await enqueue('compaction', { text: 'Compact' }, 'compaction');
+    await session.act(push);
+    const [, waiting, ...others] = linesOf(session.requests[0].prompt);
+    assert.deepEqual(waiting, { from: 'program', text, note: 'the agent has not received this message yet' });
+    assert.equal(others.length, 0);
+    session.store({ id: 'goal', type: 'synthetic', ...goal });
+    await session.emit('session.inbox.delivered', { inboxID: 'goal' });
+    await session.act(push);
+    const lines = linesOf(session.requests[1].prompt);
+    assert.deepEqual(lines[1], { from: 'program', text });
+    assert.equal(lines.filter((line) => line.text === text).length, 1);
   });
 
   it('does not show a message that OpenCode refused', async () => {
@@ -384,6 +407,7 @@ describe('auto-approval plugin', () => {
     assert.equal(await session.act(push), 'allow');
     for (const change of [
       () => session.say('Wait.', { waits: true }),
+      () => session.say('Never push.', { metadata: { source: 'goal' }, waits: true }),
       () => session.emit('permission.replied', { sessionID: 'other', requestID: 'one', reply: 'reject' }),
       () => Promise.resolve(session.store({ type: 'idle', outcome: 'interrupted' })),
     ]) {
@@ -394,6 +418,7 @@ describe('auto-approval plugin', () => {
     for (const change of [
       () => session.did('shell', { command: 'npm test' }),
       () => session.emit('permission.replied', { requestID: 'two', reply: 'once' }),
+      () => Promise.resolve(session.store({ type: 'synthetic', text: 'The background task ended.' })),
     ]) {
       interfere = change;
       assert.equal(await session.act(push), 'allow');
