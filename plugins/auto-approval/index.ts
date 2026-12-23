@@ -136,8 +136,8 @@ const ANY_PUSH = new RegExp(
 // Shell text that may push in a form that ANY_PUSH does not know, such as `sudo git push` or `Git push`. Such a
 // command always asks, so that only checked pushes can be approved.
 const MAYBE_PUSH = /\bgit\b.+\bpush\b/is;
-// A command that runs Git with `push` as a word of its own, also inside quotes, and commands that only mention one.
-const PUSH_WORD = /\bgit(?:\.exe)?["']?\s(?:.*[\s"'\\])?push(?=$|[\s"'\\;&|)`])/is;
+// Text with `git` and a separate word `push`, also as quoted arguments in a script, and commands that only mention them.
+const PUSH_WORD = /\bgit(?:\.exe)?["']?[\s"'\\,](?:.*[\s"'\\])?push(?=$|[\s"'\\;&|<>)`])/is;
 const PUSH_MENTION = /^(?:git (?:-\S+ )*(?:stash push|grep)|e?grep|rg)(?:\s|$)/;
 // Commands that agents combine with a push and that cannot change which repository or branch it uses.
 const COMPANION =
@@ -168,6 +168,10 @@ const SHELL_TOKEN = new RegExp(
 );
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** The IDs that a call of a tool in STOP_TOOLS names. */
+const stopTargets = (tool: string, input: unknown): unknown[] =>
+  STOP_TOOLS.has(tool) && isRecord(input) ? [input.sessionID, input.ids].flat() : [];
 
 /**
  * The words of each command in shell text, or undefined for text outside the small part of the syntax that SHELL_TOKEN
@@ -209,9 +213,13 @@ const isCompanion = (words: readonly string[]): boolean => {
   );
 };
 
-/** True for a command that may push. A commit message or a search with these words does not count. */
-const mayPush = (command: string): boolean =>
-  PUSH_WORD.test(command) && !COMPANION.test(command) && !PUSH_MENTION.test(command);
+/**
+ * True for a resource that may push. A commit message or a search with these words does not count, but only when the
+ * resource is a single command. OpenCode can list several commands as one when it misreads the end of a heredoc.
+ */
+const mayPush = (resource: string): boolean =>
+  PUSH_WORD.test(resource) &&
+  !((COMPANION.test(resource) || PUSH_MENTION.test(resource)) && parseShell(resource)?.length === 1);
 
 /** The words of the push in shell text that is one push and companion commands, and nothing else. */
 const findOnlyPush = (text: string): string[] | undefined => {
@@ -562,7 +570,7 @@ export default Plugin.define({
     };
 
     // Sessions that an agent stopped with a tool, which says nothing about what the user wants.
-    const stoppedByAgent = new Set<string>();
+    const stoppedByAgent = new Set<unknown>();
 
     const { log } = context.options;
     const logFile = typeof log === 'string' && log !== '' ? log.replace(/^~(?=[/\\])/, () => homedir()) : undefined;
@@ -671,25 +679,29 @@ export default Plugin.define({
     const othersThan = (sessionID: string): string[] => [...sessions.keys()].filter((other) => other !== sessionID);
 
     /**
-     * The sessions that a session works for: its parents, and the sessions that sent it a prompt. Rejects when one of
-     * them cannot be read.
+     * The sessions that a session works for: its parents, and the sessions that sent it a prompt. `complete` is false
+     * when one of them cannot be read, so that its own parents are not known.
      */
-    const linkedTo = async (sessionID: string): Promise<string[]> => {
+    const linkedTo = async (sessionID: string): Promise<{ linked: string[]; complete: boolean }> => {
       const linked = new Set([sessionID]);
+      let complete = true;
       for (const current of linked) {
-        const { parentID } = await lookUp(current);
-        for (const id of [parentID, ...(origins.get(current) ?? [])]) {
+        const session = await lookUp(current).catch(() => undefined);
+        complete &&= session !== undefined;
+        for (const id of [session?.parentID, ...(origins.get(current) ?? [])]) {
           if (id !== undefined) {
             linked.add(id);
           }
         }
       }
       linked.delete(sessionID);
-      return [...linked];
+      return { linked: [...linked], complete };
     };
 
-    const linkedOrOthers = (sessionID: string): Promise<string[]> =>
-      linkedTo(sessionID).catch(() => othersThan(sessionID));
+    const linkedOrOthers = async (sessionID: string): Promise<string[]> => {
+      const { linked, complete } = await linkedTo(sessionID);
+      return complete ? linked : othersThan(sessionID);
+    };
 
     const endElsewhere = (sessionID: string): void => {
       endTurn(sessionID, 'elsewhere');
@@ -737,8 +749,8 @@ export default Plugin.define({
       if (isRejection || (isInterruption && data.reason === 'user' && !stoppedByAgent.delete(sessionID))) {
         // The sessions above can go on after the user stopped this one. Deleting a session interrupts it too, and then
         // it cannot be read. That says nothing about other sessions.
-        const linked = isRejection ? linkedOrOthers(sessionID) : linkedTo(sessionID).catch(() => []);
-        for (const id of await linked) {
+        const linked = isRejection ? await linkedOrOthers(sessionID) : (await linkedTo(sessionID)).linked;
+        for (const id of linked) {
           endElsewhere(id);
           withdraw(id);
         }
@@ -784,14 +796,17 @@ export default Plugin.define({
     await context.tool.hook('execute.before', (event) => {
       const { id, messageID, tool, codemode, input } = event;
       stateOf(event.sessionID).calls.set(id, { id, messageID, tool, codemode, input });
-      if (STOP_TOOLS.has(tool) && isRecord(input)) {
-        for (const target of [input.sessionID, input.ids].flat()) {
-          stoppedByAgent.add(String(target));
-        }
+      for (const target of stopTargets(tool, input)) {
+        stoppedByAgent.add(target);
       }
     });
 
     await context.tool.hook('execute.after', (event) => {
+      if (event.status !== 'completed') {
+        for (const target of stopTargets(event.tool, event.input)) {
+          stoppedByAgent.delete(target);
+        }
+      }
       const state = sessions.get(event.sessionID);
       if (state === undefined) {
         return;

@@ -225,6 +225,16 @@ describe('auto-approval plugin', () => {
       ['git push', undefined, 'allow'],
       ['sudo git push', undefined, 'ask'],
       ['timeout 60 git push', undefined, 'allow'],
+      ['sudo GIT.EXE \\\n  push', undefined, 'allow'],
+      ['sudo "git" push', undefined, 'allow'],
+      ['git push>/dev/null 2>&1', undefined, 'allow'],
+      [`python3 -c 'import subprocess; subprocess.run(["git", "push"])'`, undefined, 'allow'],
+      // OpenCode takes the end of the first message for a part of it, and lists all of this as one command.
+      [
+        `git commit -m "$(cat <<'EOF'\nFix\nEOF)" && git push && echo "$(cat <<'EOF'\nDone\nEOF\n)"`,
+        undefined,
+        'allow',
+      ],
     ] as const) {
       const { say, shell, requests } = await setup();
       await say('commit/push');
@@ -248,6 +258,12 @@ describe('auto-approval plugin', () => {
       await shell('git push');
       assert.match(requests[0].prompt, /still apply:\n\["commit\/push"\]\n/, sessionID);
     }
+    // So does a session that the agent prompted.
+    const { say, shell } = await setup();
+    await say('commit/push');
+    await say('Push.', { sessionID: 'created', metadata: { sessionOrigin: { sessionID: 'session' } } });
+    await shell('git push', { sessionID: 'created', effect: 'allow' });
+    assert.equal(await shell('git push'), 'ask');
   });
 
   it('ignores a message that the user undid or took out of the queue', async () => {
@@ -323,7 +339,9 @@ describe('auto-approval plugin', () => {
     await shell('git commit -m "Approve git push when asked"', { effect: 'allow' });
     await shell('git stash push', { effect: 'allow' });
     await shell('git --no-pager stash push', { effect: 'ask' });
-    await shell('git switch -c fix-push-alerts', { effect: 'allow' });
+    for (const branch of ['fix-push-alerts', 'fix-push', 'push-fix']) {
+      await shell(`git switch -c ${branch}`, { effect: 'allow' });
+    }
     await shell('git blame src/push.ts', { effect: 'allow' });
     await shell('git grep push', { effect: 'allow' });
     await shell('rg "git push" docs', { effect: 'allow', sessionID: 'child' });
@@ -545,6 +563,7 @@ describe('auto-approval plugin', () => {
         `git log '--output=x'`,
         'git log "\\\n--output=x"',
         'git log -{-output=x,p}',
+        `git log '-'$DASH'output=x'`,
       ].map((log) => [`${log} && git push`, [log, 'git push']] as const),
       [
         'git branch --show-current --no-show-current -M main && git push origin HEAD',
@@ -557,6 +576,7 @@ describe('auto-approval plugin', () => {
       ],
       ['echo "$\\\n(git push -f)" && git push', ['echo "$\\\n(git push -f)"', 'git push']],
       ["cat <<'EOF'\nFix\nEOF\ngit push -f\ncat <<'EOF'\nEOF\ngit push", ['cat', 'git push']],
+      ['git commit -m "$(cat <<EOF\nFix\nEOF)"; git push -f; echo "\nEOF\n)" && git push', ['git commit', 'git push']],
       ['cat <<EOF\nFix\nEOF\ngit push -f\ncat <<EOF\nEOF\ngit push', ['cat', 'git push']],
       ['cat <<EOF\n$(git push -f)\nEOF\ngit push', ['cat', 'git push']],
       ['cat <<EOF\n`git push -f`\nEOF\ngit push', ['cat', 'git push']],
@@ -968,13 +988,41 @@ describe('auto-approval plugin', () => {
         await emit(...interrupted);
         assert.equal(await shell('git push'), 'ask', tool);
       }
-      const { say, act, emit, shell } = await setup('yes', parentOf);
-      await act({ tool: 'cancel', input: { ids: ['child'] }, effect: 'allow' });
-      // The child session had already finished, and works again.
-      await say('Go on.', { sessionID: 'child' });
-      await say('commit/push');
-      await emit(...interrupted);
-      assert.equal(await shell('git push'), 'ask');
+      type Plugin = Awaited<ReturnType<typeof setup>>;
+      const input = { sessionID: 'child' };
+      const calls: Record<string, (plugin: Plugin) => unknown> = {
+        'the child session had already finished, and works again': async ({ act, say }) => {
+          await act({ tool: 'opencode_session_interrupt', input, effect: 'allow' });
+          await say('Go on.', { sessionID: 'child' });
+        },
+        'the call failed': ({ act }) =>
+          act({ tool: 'opencode_session_interrupt', input, effect: 'allow', status: 'error' }),
+        'the call does not stop a session': ({ act }) => act({ tool: 'opencode_session_get', input, effect: 'allow' }),
+      };
+      for (const [name, call] of Object.entries(calls)) {
+        const plugin = await setup('yes', parentOf);
+        await call(plugin);
+        await plugin.say('commit/push');
+        await plugin.emit(...interrupted);
+        assert.equal(await plugin.shell('git push'), 'ask', name);
+      }
+    });
+
+    it('ends the turn of a parent that cannot be read when the user interrupts its child session', async () => {
+      const failures = { left: 1 };
+      const { say, emit, shell, requests } = await setup('yes', (sessionID) => {
+        if (sessionID === 'session' && failures.left-- > 0) {
+          throw new Error('unavailable');
+        }
+        return sessionID === 'child' ? 'session' : undefined;
+      });
+      await say('Open a PR.');
+      await emit('session.execution.interrupted', { reason: 'user', sessionID: 'child' });
+      assert.ok(failures.left < 1);
+      assert.equal(await shell(create), 'ask');
+      assert.equal(requests.length, 0);
+      await say('Open it now.');
+      assert.equal(await shell(create), 'allow');
     });
 
     it('ends the turn of every other session when the parent of a session that asks cannot be read', async () => {
