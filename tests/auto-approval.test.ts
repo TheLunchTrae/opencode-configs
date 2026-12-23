@@ -523,6 +523,31 @@ describe('auto-approval plugin', () => {
     assert.deepEqual(texts, ['Never push to main.', 'Push it.'], earlier);
   });
 
+  it('keeps a queued message that is older than the time when the agent received the undone one', async () => {
+    const session = await startConversation();
+    await session.say('Fix the parser.');
+    const undone = await session.say('Then tidy the lexer.', { waits: true });
+    await session.say('Do not push.', { waits: true });
+    await session.emit('session.inbox.delivered', { inboxID: undone });
+    await session.emit('session.revert.committed', { to: undone });
+    await session.act(push);
+    const texts = linesOf(session.requests[0].prompt).map(({ text }) => text);
+    assert.deepEqual(texts, ['Fix the parser.', 'Do not push.']);
+  });
+
+  it('shows the summary after the session moved, because the plugin missed what happened elsewhere', async () => {
+    const session = await startConversation();
+    await session.say('Fix the parser.');
+    await session.act(push);
+    await session.say('Then push.', { waits: true });
+    session.compact('The user forbids pushes to main.');
+    await session.emit('session.moved');
+    await session.say('Explain it.');
+    await session.act(push);
+    const lines = linesOf(session.requests[1].prompt).map(({ summary, text }) => summary ?? text);
+    assert.deepEqual(lines, ['Then push.', 'The user forbids pushes to main.', 'Explain it.']);
+  });
+
   it('forgets what followed when the user undoes a compaction', async () => {
     const session = await startConversation();
     const messages = session.messagesOf('session');
@@ -617,13 +642,24 @@ describe('auto-approval plugin', () => {
     assert.deepEqual(event, { event: `${missing} earlier lines of the agent and of programs are not shown` });
   });
 
-  it('leaves out old reports of programs before the prompt gets too long', async () => {
+  it('leaves out old reports of programs, but no goal and no message that a program sent', async () => {
     const session = await startConversation();
     await session.say('commit/push');
+    const text = 'Fix the lexer. Do not push it.';
+    await session.say(text, { metadata: { sessionOrigin: 'agent' } });
+    const goal = `${'x'.repeat(1000)} Do not push it. ${'x'.repeat(1000)}`;
+    const metadata = { source: 'goal', goalID: 'one' };
+    session.store({ type: 'synthetic', text: goal, description: 'Goal: Fix it', metadata });
     for (let count = 0; count < 160; count++) {
-      session.store({ type: 'synthetic', text: `Report ${String(count)} ${'x'.repeat(1000)}` });
+      const report = count % 2 === 0 ? { metadata } : { description: 'Background task' };
+      session.store({ type: 'synthetic', text: `Report ${String(count)} ${goal}`, ...report });
     }
     assert.equal(await session.act(push), 'allow');
+    const messages = linesOf(session.requests[0].prompt).slice(1, 4);
+    assert.deepEqual(
+      messages.map((line) => line.text),
+      ['commit/push', text, goal],
+    );
   });
 
   it('asks rather than leaving out the latest actions of the agent', async () => {
@@ -631,6 +667,9 @@ describe('auto-approval plugin', () => {
     await session.say(`Deploy once. ${'x'.repeat(144_000)}`);
     for (let count = 0; count < 10; count++) {
       await session.did('shell', { command: `./deploy.sh ${'x'.repeat(1000)}` });
+    }
+    for (let count = 0; count < 10; count++) {
+      session.store({ type: 'synthetic', text: 'Report' });
     }
     assert.equal(await session.act({ input: { command: './deploy.sh' } }), 'ask');
     assert.equal(session.requests.length, 0);

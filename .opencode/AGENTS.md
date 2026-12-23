@@ -356,21 +356,23 @@ Each line tells the model who wrote it, and only the user's lines can request so
 - Earlier actions of the agent are shortened, and only the last 60 are shown.
   Long commands and texts of the agent and of programs keep their start and end,
   because a push often follows a long commit message in the same command.
-  Above the size limit, the oldest actions and texts of the agent and of programs are left out, except the last 10.
-  Those can show that the action was already done.
+  Above the size limit, the oldest actions and texts of the agent are left out, and the oldest synthetic messages.
+  The last 10 lines of the agent stay, because they can show that the action was already done.
   Do not shorten or leave out what the user said: a cut could remove an instruction not to act.
+  That includes the first message of a goal, which has a `description`. OpenCode repeats the goal in later messages.
   When the rest is still above the limit, the action asks.
 - OpenCode replaces older messages with a summary when it compacts a session. The agent writes that summary.
   OpenCode can prepare it in the background and use it several messages later, and no hook runs at that time.
   Plugins cannot read the replaced messages, so the plugin remembers what it has seen of each session.
   It reads the session when the user sends a message, when a summary is prepared, and for each judgment.
-  After a restart, and in a fork of a compacted session, the model sees the summary instead,
-  so an older request then no longer counts.
+  After a restart, in a fork of a compacted session, and after a session moved to another directory,
+  the model sees the summary instead, so an older request then no longer counts.
 - `session.inbox.enqueued` adds messages that the agent has not received yet, because they can withdraw a request.
   The `prompt` hook cannot add them, because it also runs for prompts that OpenCode refuses.
 - An undo removes a message from the list, and so does a compaction. The time at which the agent received the message
   tells them apart. The time at which the user sent it does not, because a message can wait during a compaction.
-  An undo also removes queued messages, for which OpenCode sends only `session.revert.committed`.
+  An undo also removes messages that the user queued after the agent received the undone one.
+  OpenCode sends only `session.revert.committed` for them.
 - The event stream adds the user's replies to permission prompts.
   The model sees what the user declined in any session, because one agent can go on with the work of another.
 - The `execute.after` hook adds the results of calls, also of calls from a script, which OpenCode does not store.
