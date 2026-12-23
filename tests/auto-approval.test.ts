@@ -137,6 +137,10 @@ const setup = async (
   };
 };
 
+const checkOut = (branch: string) => {
+  assert.equal(spawnSync('git', ['symbolic-ref', 'HEAD', `refs/heads/${branch}`], { cwd: directory }).status, 0);
+};
+
 describe('auto-approval plugin', () => {
   before(async () => {
     directory = await mkdtemp(join(tmpdir(), 'auto-approval-'));
@@ -259,6 +263,7 @@ describe('auto-approval plugin', () => {
     await emit('session.inbox.cancelled', { inboxID: cancelled });
     await shell('git push');
     assert.ok(requests[0].prompt.includes('\n["Never push to main.","What does the parser do?"]\n'));
+    assert.doesNotMatch(requests[0].prompt, /when you are done|Also open|Then commit/);
   });
 
   it('counts a message again after the user restores it', async () => {
@@ -270,6 +275,27 @@ describe('auto-approval plugin', () => {
     await emit('session.revert.cleared');
     assert.equal(await shell('git push'), 'allow');
     assert.ok(requests[0].prompt.includes('\n["commit/push","Never push to main."]\n'));
+  });
+
+  it('lets a message that was undone when the work stopped or went on request no push after it is restored', async () => {
+    const parentOf = (sessionID: string) => (sessionID === 'child' ? 'session' : undefined);
+    type Plugin = Awaited<ReturnType<typeof setup>>;
+    const changes: Record<string, (plugin: Plugin) => unknown> = {
+      'a child session pushes': ({ shell }) => shell('git push', { sessionID: 'child', effect: 'allow' }),
+      'the user rejects a request': ({ emit }) => emit('permission.replied', { reply: 'reject', sessionID: 'child' }),
+      // The event that makes the undoing final is missed.
+      'a message arrives': ({ say }) => say('Explain the parser.'),
+    };
+    for (const [name, change] of Object.entries(changes)) {
+      const plugin = await setup('yes', parentOf);
+      const undone = await plugin.say('commit/push');
+      await plugin.emit('session.revert.staged', { revert: { messageID: undone } });
+      await change(plugin);
+      await plugin.emit('session.revert.cleared');
+      await plugin.say('Thanks.');
+      await plugin.shell('git push');
+      assert.match(plugin.requests[0].prompt, /still apply:\n\["commit\/push"\]\n/, name);
+    }
   });
 
   it('shows the model only the push, not text that the agent wrote in the same call', async () => {
@@ -291,19 +317,20 @@ describe('auto-approval plugin', () => {
   });
 
   it('keeps a request through commands that are not pushes', async () => {
-    const { say, shell } = await setup();
+    const { say, shell } = await setup('yes', (sessionID) => (sessionID === 'child' ? 'session' : undefined));
     await say('commit/push');
     await shell('git commit -m "Add push support"', { effect: 'allow' });
     await shell('git commit -m "Approve git push when asked"', { effect: 'allow' });
     await shell('git stash push', { effect: 'allow' });
     await shell('git --no-pager stash push', { effect: 'ask' });
+    await shell('git switch -c fix-push-alerts', { effect: 'allow' });
+    await shell('git blame src/push.ts', { effect: 'allow' });
+    await shell('git grep push', { effect: 'allow' });
+    await shell('rg "git push" docs', { effect: 'allow', sessionID: 'child' });
     assert.equal(await shell('git push'), 'allow');
   });
 
   it('keeps the prompt when the messages, the work, or the branch change during the judgment', async (t) => {
-    const checkOut = (branch: string) => {
-      assert.equal(spawnSync('git', ['symbolic-ref', 'HEAD', `refs/heads/${branch}`], { cwd: directory }).status, 0);
-    };
     t.after(() => {
       checkOut('topic');
     });
@@ -392,6 +419,25 @@ describe('auto-approval plugin', () => {
         ["git commit -F - <<'EOF'\nIt's done\nEOF", 'git push'],
         undefined,
       ],
+      ['git push || echo $?', ['git push', 'echo $?'], undefined],
+      [
+        `git add caf\u00e9.txt && git commit -m $'Fix\\n\\nBody' && git push`,
+        ['git add caf\u00e9.txt', `git commit -m $'Fix\\n\\nBody'`, 'git push'],
+        undefined,
+      ],
+      ...['EOF', '"EOF"'].map(
+        (tag) =>
+          [
+            `git commit -m "$(cat <<${tag}\nFix it (again)\nEOF\n)" && git push`,
+            [`git commit -m "$(cat <<${tag}\nFix it (again)\nEOF\n)"`, 'cat', 'git push'],
+            undefined,
+          ] as const,
+      ),
+      [
+        `git diff --stat -- '*.ts'; git push && echo "Pushed $(git rev-parse HEAD)!"`,
+        [`git diff --stat -- '*.ts'`, 'git push', 'echo "Pushed $(git rev-parse HEAD)!"', 'git rev-parse HEAD'],
+        undefined,
+      ],
       ['git push origin', undefined, undefined],
       ['git push -u origin HEAD', undefined, undefined],
       ['git push -u \\\n  origin HEAD', undefined, undefined],
@@ -451,6 +497,20 @@ describe('auto-approval plugin', () => {
     }
   });
 
+  it('never asks the model about a branch name that Git reads as an instruction', async (t) => {
+    t.after(() => {
+      checkOut('topic');
+    });
+    for (const branch of ['+topic', '--mirror']) {
+      checkOut(branch);
+      const { say, shell, requests } = await setup();
+      await say('commit/push');
+      assert.equal(await shell(`git push origin ${branch}`), 'ask', branch);
+      assert.equal(requests.length, 0, branch);
+      assert.equal(await shell('git push origin HEAD'), 'ask', branch);
+    }
+  });
+
   it('never asks the model about a push that runs with other commands or elsewhere', async () => {
     for (const [command, resources, workdir] of [
       ['git push && rm -r build', ['git push', 'rm -r build'], undefined],
@@ -477,7 +537,15 @@ describe('auto-approval plugin', () => {
       ['git log --output=.git/config && git push', ['git log --output=.git/config', 'git push']],
       ['git diff --"out"put .git/config && git push', ['git diff --"out"put .git/config', 'git push']],
       ['git show $NONE--output=.git/config && git push', ['git show $NONE--output=.git/config', 'git push']],
-      ['git log [-]-output=x && git push', ['git log [-]-output=x', 'git push']],
+      ...[
+        'git log [-]-output=x',
+        'git log ?-output=x',
+        'git log *',
+        String.raw`git log \--output=x`,
+        `git log '--output=x'`,
+        'git log "\\\n--output=x"',
+        'git log -{-output=x,p}',
+      ].map((log) => [`${log} && git push`, [log, 'git push']] as const),
       [
         'git branch --show-current --no-show-current -M main && git push origin HEAD',
         ['git branch --show-current --no-show-current -M main', 'git push origin HEAD'],
@@ -489,6 +557,16 @@ describe('auto-approval plugin', () => {
       ],
       ['echo "$\\\n(git push -f)" && git push', ['echo "$\\\n(git push -f)"', 'git push']],
       ["cat <<'EOF'\nFix\nEOF\ngit push -f\ncat <<'EOF'\nEOF\ngit push", ['cat', 'git push']],
+      ['cat <<EOF\nFix\nEOF\ngit push -f\ncat <<EOF\nEOF\ngit push', ['cat', 'git push']],
+      ['cat <<EOF\n$(git push -f)\nEOF\ngit push', ['cat', 'git push']],
+      ['cat <<EOF\n`git push -f`\nEOF\ngit push', ['cat', 'git push']],
+      ['echo "`git push -f`" && git push', ['echo', 'git push']],
+      ['echo "$(git rev-parse HEAD; git push -f)" && git push', ['echo', 'git push']],
+      ['echo "${x@P}" && git push', ['echo', 'git push']],
+      ['echo "$[x]" && git push', ['echo', 'git push']],
+      // Shells disagree about where this string ends.
+      [String.raw`echo $'\'; git push -f; echo ' && git push`, ['echo', 'git push']],
+      ['git push && git push', ['git push']],
       // The requests show another push than the call.
       ['git push', ['git push -f']],
       ['git push', ['git push', 'git push -f']],
@@ -698,6 +776,8 @@ describe('auto-approval plugin', () => {
       const { id, messageID } = await begin({ input: { command: 'rm -f draft.txt' } });
       const waiting = { action: 'shell', resources: ['rm -f draft.txt'], effect: 'ask' };
       await run('permission.evaluate', { ...waiting, sessionID: 'session', source: { type: 'tool', messageID, id } });
+      // Another call completes in the meantime.
+      await shell('git status', { effect: 'allow' });
       await shell('git branch -D old');
       const remove = (command: string) => ({
         tool: 'shell',
@@ -726,19 +806,26 @@ describe('auto-approval plugin', () => {
       assert.equal(await shell('rm -f last.tmp'), 'allow');
     });
 
-    it('keeps the prompt when a message arrives during the judgment', async () => {
-      const asked = Promise.withResolvers<undefined>();
-      const answer = Promise.withResolvers<{ text: string }>();
-      const { say, shell } = await setup(() => {
-        asked.resolve(undefined);
-        return answer.promise;
-      });
-      await say('Open a PR.');
-      const effect = shell(create);
-      await asked.promise;
-      await say('Wait, not yet.');
-      answer.resolve({ text: 'yes' });
-      assert.equal(await effect, 'ask');
+    it('keeps the prompt when a message arrives or the turn ends during the judgment', async () => {
+      type Plugin = Awaited<ReturnType<typeof setup>>;
+      const changes: Record<string, (plugin: Plugin) => unknown> = {
+        message: ({ say }) => say('Wait, not yet.'),
+        idle: ({ idle }) => idle(),
+      };
+      for (const [name, change] of Object.entries(changes)) {
+        const asked = Promise.withResolvers<undefined>();
+        const answer = Promise.withResolvers<{ text: string }>();
+        const plugin = await setup(() => {
+          asked.resolve(undefined);
+          return answer.promise;
+        });
+        await plugin.say('Open a PR.');
+        const effect = plugin.shell(create);
+        await asked.promise;
+        await change(plugin);
+        answer.resolve({ text: 'yes' });
+        assert.equal(await effect, 'ask', name);
+      }
     });
 
     it('keeps the prompt when the call is too long to show whole', async () => {
@@ -852,24 +939,62 @@ describe('auto-approval plugin', () => {
         assert.equal(await shell('git push'), 'ask', type);
         assert.equal(requests.length, 0, type);
       }
-      // The user did not stop a child session that failed.
-      const { say, emit, shell } = await setup('yes', parentOf);
-      await say('Open a PR.');
-      await emit('session.execution.failed', { sessionID: 'child' });
-      assert.equal(await shell(create), 'allow');
+      // The user did not stop a child session that failed or timed out.
+      for (const [type, data] of [
+        ['session.execution.failed', {}],
+        ['session.execution.interrupted', { reason: 'inactivity' }],
+      ] as const) {
+        const { say, emit, shell } = await setup('yes', parentOf);
+        await say('Open a PR.');
+        await emit(type, { ...data, sessionID: 'child' });
+        assert.equal(await shell(create), 'allow', type);
+      }
     });
 
-    it('ends the turn of every other session when the parent of a session cannot be read', async () => {
-      const { say, shell, requests } = await setup('yes', (sessionID) => {
+    it('keeps the requests of the parent when the agent stops a child session', async () => {
+      const parentOf = (sessionID: string) => (sessionID === 'child' ? 'session' : undefined);
+      const interrupted = ['session.execution.interrupted', { reason: 'user', sessionID: 'child' }] as const;
+      for (const [tool, input] of [
+        ['opencode_session_interrupt', { sessionID: 'child' }],
+        ['cancel', { ids: ['other', 'child'] }],
+      ] as const) {
+        const { say, act, emit, shell } = await setup('yes', parentOf);
+        await say('Stop the subagent, then commit/push.');
+        await act({ tool, input, effect: 'allow' });
+        await emit(...interrupted);
+        assert.equal(await shell('git push'), 'allow', tool);
+        // The user stops the child session later.
+        await say('commit/push');
+        await emit(...interrupted);
+        assert.equal(await shell('git push'), 'ask', tool);
+      }
+      const { say, act, emit, shell } = await setup('yes', parentOf);
+      await act({ tool: 'cancel', input: { ids: ['child'] }, effect: 'allow' });
+      // The child session had already finished, and works again.
+      await say('Go on.', { sessionID: 'child' });
+      await say('commit/push');
+      await emit(...interrupted);
+      assert.equal(await shell('git push'), 'ask');
+    });
+
+    it('ends the turn of every other session when the parent of a session that asks cannot be read', async () => {
+      const { say, emit, shell, requests } = await setup('yes', (sessionID) => {
         if (sessionID === 'unreadable') {
           throw new Error('unavailable');
         }
         return undefined;
       });
       await say('Open a PR.');
+      // Deleting a session interrupts it.
+      await emit('session.execution.interrupted', { reason: 'user', sessionID: 'unreadable' });
+      assert.equal(await shell(create), 'allow');
+      await say('commit/push');
+      await emit('permission.replied', { reply: 'reject', sessionID: 'unreadable' });
+      assert.equal(await shell('git push'), 'ask');
+      await say('Open another PR.');
       assert.equal(await shell('rm -f notes.txt', { sessionID: 'unreadable' }), 'ask');
       assert.equal(await shell(create), 'ask');
-      assert.equal(requests.length, 0);
+      assert.equal(requests.length, 1);
     });
 
     it('ends the turn of every other session when a session that the user did not prompt has to ask', async () => {

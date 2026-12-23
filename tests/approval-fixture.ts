@@ -132,6 +132,8 @@ export const approvalFixture = async (
         /** Undoes a message and the later ones. OpenCode refuses this while the session works. */
         undo: (messageID: string) =>
           api('POST', `${session}/revert/stage`, '-d', JSON.stringify({ messageID, files: false })),
+        /** Takes back the last undo. */
+        restore: () => api('DELETE', `${session}/revert`),
         /** Takes a message out of the queue. */
         cancel: (messageID: string) => api('DELETE', `${session}/inbox/${messageID}`),
         interrupt: () => api('session.interrupt', '--param', `sessionID=${created.data.id}`),

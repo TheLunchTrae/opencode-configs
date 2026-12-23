@@ -345,7 +345,8 @@ Permission resources leave out `export`, literal `cd` targets, and the `workdir`
 and OpenCode can end a heredoc at another line than the shell does.
 So the plugin takes the full shell call from `execute.before`
 and reads it with a parser of its own, which knows only a small part of the shell syntax.
-Any other syntax asks, such as a comment, a substitution, or a redirection to a file.
+Any other syntax asks, such as a comment, a redirection to a file, or a substitution
+other than the usual commit message and the name of the current commit or branch.
 The resources must show the same push and no other command that is not a commit or output command.
 `git log`, `git diff`, and `git show` ask with `--output` or with words that the shell expands,
 because that option can write the Git configuration.
@@ -353,8 +354,9 @@ because that option can write the Git configuration.
 The push also asks when the messages or the branch changed while the model judged it,
 or when the user stopped the work in that time.
 Any push that the plugin recognizes uses up the messages before it, also one that the user or a rule approves.
-A push in a child session uses up the messages of the sessions above it.
-Shell text that only mentions a push outside a commit message, such as a search for "git push", counts as well.
+It also uses up the messages of the sessions that its session works for:
+its parents, and the sessions that sent it a prompt, which `sessionOrigin` names.
+Shell text with `git` and a separate word `push` counts as a push, except in commit messages and searches.
 Later push judgments see used messages only as limits.
 Shell text with `git` before `push` that the push pattern does not know, such as `sudo git push` or `Git push`,
 always asks, so no push reaches the judgment for other actions.
@@ -376,11 +378,13 @@ so its instructions tell it to treat that text as data. This path has fewer limi
   A rejection with feedback is such an error. So is a tool failure, such as a missing file, after the user approved.
 - After one request of a call was left to the user, later requests of that call ask.
   A script can catch a rejection and try another way before the reply reaches the plugin.
-- A request that is left to the user ends the turn of every session that its session works for:
-  its parents, and the sessions that sent it a prompt, which `sessionOrigin` names.
+- A request that is left to the user ends the turn of every session that its session works for.
   A script of such a session can wait for the other session and go on after the user rejects that request.
   When a parent cannot be read, the turn of every other session ends.
-  A rejection or an interruption in the session also uses up the messages of these sessions for a push.
+  A rejection, or an interruption by the user, also ends these turns and uses up their messages for a push.
+  OpenCode reports the agent's own `cancel` and `opencode_session_interrupt` calls as interruptions by the user,
+  so the plugin remembers which sessions those calls name.
+  Deleting a session interrupts it and leaves no parent to read, so that ends no other turn.
 - A request that is left to the user also ends the turn of every other session,
   unless a message that the user typed started the work of its session and that work has not stopped.
   The session at the top of the parents decides this. It must have a typed message in its current turn,
@@ -422,6 +426,8 @@ Known limits: pasted text, the text of a custom command, and the text of an MCP 
 writes, are part of the user's message. Only the model's instructions separate such text from their own words.
 A message that the user undoes or takes out of the queue no longer counts.
 The plugin reads this from the event stream, so it misses it while the stream is down.
+A queued message counts before the agent receives it, so a push can come earlier than the user meant.
+A message that OpenCode refuses, such as one with an unknown skill, still counts.
 The plugin does not see answers to the `question` tool or a plain `/goal`,
 and the model does not see what the agent said, so a bare "yes" requests nothing.
 An agent that calls the OpenCode server directly from the shell is not detected.
