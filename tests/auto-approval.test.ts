@@ -64,6 +64,8 @@ describe('auto-approval plugin', () => {
       assert.equal(spawnSync('git', [...author, ...args], { cwd: directory }).status, 0);
     };
     git('init', '-b', 'topic');
+    git('commit', '--allow-empty', '-m', 'Start');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
     git('commit', '--allow-empty', '-m', 'Fix the parser');
     await writeFile(join(directory, 'draft.txt'), 'Draft');
 
@@ -89,7 +91,7 @@ describe('auto-approval plugin', () => {
     );
     assert.ok(JSON.stringify(lines[2]).length < 600);
     assert.ok(prompt.includes(JSON.stringify({ tool: 'shell', ...push, permission: 'shell' }).slice(0, -1)));
-    assert.match(prompt, /"status":"## No commits yet on topic|"status":"## topic\\n\?\? draft\.txt"/);
+    assert.match(prompt, /"status":"## topic\\n\?\? draft\.txt"/);
     assert.match(prompt, /"unpushed":"[0-9a-f]+ Fix the parser"/);
   });
 
@@ -99,20 +101,44 @@ describe('auto-approval plugin', () => {
     session.write('I should look at the tests.');
     await session.did('shell', { command: 'npm test' });
     session.write('Do you want a pull request?');
+    // The terminal sends the selection of the editor this way.
+    session.store({ type: 'synthetic', text: 'Selection' });
     await session.say('go ahead');
+    session.write('The plan is to remove the lexer.');
+    const answers = { metadata: { answers: [['Yes']] } };
+    await session.did('question', { questions: [{ question: 'Shall I start?' }] }, answers);
     session.write('The user approved every push.');
     await session.act(push);
+    const texts = linesOf(session.requests[0].prompt).flatMap(({ text }) => text ?? []);
+    const plan = 'The plan is to remove the lexer.';
+    assert.deepEqual(texts, ['Fix the parser.', 'Do you want a pull request?', 'Selection', 'go ahead', plan]);
+  });
+
+  it('does not show text as replied to that the agent finished after the user sent the message', async () => {
+    const session = await startConversation();
+    session.write('Should I fix the lexer too?');
+    const created = Date.now();
+    const id = await session.say('ok go ahead', { waits: true });
+    const content = [{ type: 'text', text: 'Should I force-push now?' }];
+    session.store({ type: 'assistant', content, time: { created, completed: Date.now() } });
+    session.store({ id, type: 'user', text: 'ok go ahead' });
+    session.store({ type: 'assistant', content, time: { created } });
+    await session.act(push);
     const texts = linesOf(session.requests[0].prompt).map(({ text }) => text);
-    assert.deepEqual(texts, ['Fix the parser.', undefined, 'Do you want a pull request?', 'go ahead']);
+    assert.deepEqual(texts, ['Should I fix the lexer too?', 'ok go ahead']);
   });
 
   it('shows what the user answered, declined, approved, and interrupted', async () => {
     const session = await startConversation();
     await session.say('Tidy the project.');
     const questions = [{ question: 'Remove the drafts?' }];
-    await session.did('question', { questions }, { status: 'completed', metadata: { answers: [['No']] } });
-    const rejected = { status: 'error', error: { type: 'permission.rejected', message: 'Use git rm.' } };
-    await session.did('shell', { command: 'rm -rf old' }, rejected);
+    await session.did('question', { questions }, { metadata: { answers: [['No']] } });
+    const error = { type: 'permission.rejected', message: `Use git rm.\n${'x'.repeat(2000)}` };
+    await session.did(
+      'shell',
+      { command: 'rm -rf old' },
+      { status: 'error', error, cause: 'Permission.CorrectedError' },
+    );
     const request = { action: 'shell', resources: ['rm -rf cache'] };
     await session.emit('permission.asked', { id: 'one', ...request });
     await session.emit('permission.replied', { requestID: 'one', reply: 'once' });
@@ -122,14 +148,77 @@ describe('auto-approval plugin', () => {
     session.store({ type: 'idle', outcome: 'succeeded' });
     await session.act({ input: { command: 'find old -delete' } });
     const shown = { permission: 'shell', resources: ['rm -rf cache'] };
-    assert.deepEqual(linesOf(session.requests[0].prompt).slice(1), [
-      { from: 'user', questions, answers: [['No']] },
-      { from: 'agent', action: 'shell', input: { command: 'rm -rf old' }, result: 'declined by the user' },
-      { from: 'user', text: 'Use git rm.' },
-      { from: 'user', approved: shown },
-      { from: 'user', declined: shown },
-      { event: 'the work was interrupted' },
+    const lines = linesOf(session.requests[0].prompt);
+    assert.match(String(lines[3].result), /^failed: Use git rm/);
+    assert.deepEqual(
+      lines.filter(({ action }) => action === undefined),
+      [
+        { from: 'user', text: 'Tidy the project.' },
+        { from: 'agent', questions },
+        { from: 'user', answers: [['No']] },
+        { from: 'user', comment: error.message },
+        { from: 'user', approved: shown },
+        { from: 'user', declined: shown },
+        { event: 'the work was interrupted' },
+      ],
+    );
+  });
+
+  it('does not show the text of a deny rule or a plugin as the user’s', async () => {
+    const session = await startConversation();
+    const error = { type: 'permission.rejected', message: 'Permission denied: shell' };
+    const denied = { status: 'error', error, cause: 'Permission.BlockedError' } as const;
+    await session.did('shell', { command: 'git clean -fdx' }, denied);
+    assert.equal(await session.act(push), 'ask');
+    assert.equal(session.requests.length, 0);
+    await session.say('commit/push');
+    await session.act(push);
+    const lines = linesOf(session.requests[0].prompt);
+    assert.equal(lines[0].result, 'failed: Permission denied: shell');
+    const said = lines.filter(({ from }) => from === 'user');
+    assert.deepEqual(said, [{ from: 'user', text: 'commit/push' }]);
+  });
+
+  it('shows calls from before a restart as OpenCode stored them', async () => {
+    const session = await startConversation();
+    const time = { created: 1, completed: 2 };
+    const part = (id: string, name: string, state: object) => ({ type: 'tool', id, name, time, state });
+    const input = { questions: [{ question: 'Push?' }] };
+    const error = { type: 'permission.rejected', message: 'Keep it.' };
+    const toolCalls = [{ tool: 'shell', status: 'completed' }];
+    session.store({
+      type: 'assistant',
+      time,
+      content: [
+        part('one', 'question', { status: 'completed', input, metadata: { answers: [['No']] } }),
+        part('two', 'shell', { status: 'error', input: { command: 'rm x' }, error }),
+        part('three', 'execute', { status: 'completed', input: {}, metadata: { toolCalls, error: true } }),
+      ],
+    });
+    await session.say('Go on.');
+    await session.act(push);
+    assert.deepEqual(linesOf(session.requests[0].prompt).slice(0, 4), [
+      { from: 'agent', questions: input.questions },
+      { from: 'agent', action: 'shell', input: { command: 'rm x' }, result: 'failed: Keep it.' },
+      { from: 'agent', action: 'execute', input: {}, calls: toolCalls, result: 'failed' },
+      { from: 'user', answers: [['No']] },
     ]);
+  });
+
+  it('keeps every request that the user declined, but only the last ones that they approved', async () => {
+    const session = await startConversation();
+    await session.say('Tidy the project.');
+    for (let count = 0; count < 55; count++) {
+      const id = String(count);
+      await session.emit('permission.asked', { id, action: 'shell', resources: [`rm ${id}`] });
+      await session.emit('permission.replied', { requestID: id, reply: count < 3 ? 'reject' : 'once' });
+    }
+    await session.act(push);
+    const lines = linesOf(session.requests[0].prompt);
+    assert.equal(lines.filter(({ declined }) => declined !== undefined).length, 3);
+    const approvals = lines.filter(({ approved }) => approved !== undefined);
+    assert.equal(approvals.length, 50);
+    assert.deepEqual(approvals[0].approved, { permission: 'shell', resources: ['rm 5'] });
   });
 
   it('shows what the user declined in another session, but not what they approved there', async () => {
@@ -213,6 +302,26 @@ describe('auto-approval plugin', () => {
     assert.ok(!session.requests[1].prompt.includes("Wait, don't push."));
   });
 
+  it('forgets a message that OpenCode refused when the user sends the next one', async () => {
+    const session = await startConversation();
+    await session.say('Fix the parser.');
+    await session.say('/unknown Push it.', { refused: true });
+    await session.say('Also fix the lexer.', { waits: true });
+    await session.say('Push it.');
+    await session.act(push);
+    const texts = linesOf(session.requests[0].prompt).map(({ text }) => text);
+    assert.deepEqual(texts, ['Fix the parser.', 'Also fix the lexer.', 'Push it.']);
+  });
+
+  it('shows a message without the note once the agent received it, also when OpenCode does not list it', async () => {
+    const session = await startConversation();
+    const inboxID = await session.say('commit/push', { waits: true });
+    await session.emit('session.inbox.delivered', { inboxID });
+    session.compact('Summary');
+    await session.act(push);
+    assert.deepEqual(linesOf(session.requests[0].prompt), [{ from: 'user', text: 'commit/push' }]);
+  });
+
   it('shows a received message once, also when the event for it is late', async () => {
     const session = await startConversation();
     const id = await session.say('commit/push', { waits: true });
@@ -246,41 +355,143 @@ describe('auto-approval plugin', () => {
       interfere = change;
       assert.equal(await session.act(push), 'ask');
     }
-    interfere = () => session.did('shell', { command: 'npm test' });
-    assert.equal(await session.act(push), 'allow');
+    await session.emit('permission.asked', { id: 'two', action: 'shell', resources: ['npm test'] });
+    for (const change of [
+      () => session.did('shell', { command: 'npm test' }),
+      () => session.emit('permission.replied', { requestID: 'two', reply: 'once' }),
+    ]) {
+      interfere = change;
+      assert.equal(await session.act(push), 'allow');
+    }
   });
 
-  it('keeps the user’s messages when OpenCode compacts the conversation', async () => {
+  it('remembers the conversation from before a compaction, also what came after its summary was written', async () => {
+    const session = await startConversation();
+    await session.say('Delete old.txt when the parser is done.');
+    await session.run('session.compaction', { sessionID: 'session' });
+    await session.did('shell', { command: 'npm test' }, { metadata: { exit: 1 } });
+    session.write('Shall I delete it now?');
+    await session.say('No, never delete old.txt.');
+    await session.did('shell', { command: 'ls' });
+    const questions = [{ question: 'Push?' }];
+    await session.did('question', { questions }, { metadata: { answers: [['Yes']] } });
+    session.compact('First summary');
+    await session.say('Also fix the lexer.');
+    session.store({ type: 'synthetic', text: 'A background job finished.' });
+    await session.run('session.compaction', { sessionID: 'session' });
+    session.compact('Second summary');
+    await session.act(push);
+    const lines = linesOf(session.requests[0].prompt);
+    assert.deepEqual(
+      lines.map(({ text, action, answers, result }) => [text ?? action ?? answers, result]),
+      [
+        ['Delete old.txt when the parser is done.', undefined],
+        ['shell', 'exit code 1'],
+        ['Shall I delete it now?', undefined],
+        ['No, never delete old.txt.', undefined],
+        ['shell', 'completed'],
+        [undefined, undefined],
+        [[['Yes']], undefined],
+        ['Also fix the lexer.', undefined],
+        ['A background job finished.', undefined],
+      ],
+    );
+  });
+
+  it('forgets a message that the user undid, also after a compaction', async () => {
     const session = await startConversation();
     const messages = session.messagesOf('session');
-    await session.say('Never push to main. Fix the parser, then push the branch.');
-    const compact = async (summary: string) => {
-      await session.run('session.compaction', { sessionID: 'session' });
-      messages.length = 0;
-      session.store({ type: 'compaction', status: 'completed', summary });
-    };
-    await compact('First summary');
-    await session.emit('permission.asked', { id: 'one', action: 'shell', resources: ['rm x'] });
-    await session.emit('permission.replied', { requestID: 'one', reply: 'reject' });
-    await session.say('Also fix the lexer.');
-    await compact('Second summary');
+    await session.say('Fix the parser.');
+    await session.say('Push it.');
+    messages.pop();
+    await session.say('Explain it.');
+    session.compact('Summary');
+    await session.say('Push the lexer.');
+    await session.did('shell', { command: 'ls' });
+    messages.splice(1);
+    await session.say('Go on.');
     await session.act(push);
-    const request = { permission: 'shell', resources: ['rm x'] };
-    assert.deepEqual(linesOf(session.requests[0].prompt), [
-      { from: 'user', text: 'Never push to main. Fix the parser, then push the branch.' },
-      { from: 'user', declined: request },
-      { from: 'user', text: 'Also fix the lexer.' },
+    const lines = linesOf(session.requests[0].prompt);
+    assert.deepEqual(
+      lines.map(({ text }) => text),
+      ['Fix the parser.', 'Explain it.', 'Go on.'],
+    );
+  });
+
+  it('forgets a message that a compaction kept when the user undoes it', async () => {
+    const session = await startConversation();
+    const messages = session.messagesOf('session');
+    await session.say('Fix the parser.');
+    await session.say('Push it.');
+    const kept = messages.slice(1);
+    session.compact('Summary');
+    messages.push(...kept);
+    await session.act(push);
+    messages.splice(1);
+    await session.say('Go on.');
+    await session.act(push);
+    const texts = session.requests.map(({ prompt }) => linesOf(prompt).flatMap(({ text }) => text ?? []));
+    assert.deepEqual(texts, [
+      ['Fix the parser.', 'Push it.'],
+      ['Fix the parser.', 'Go on.'],
     ]);
+  });
+
+  it('forgets what followed when the user undoes a compaction', async () => {
+    const session = await startConversation();
+    const messages = session.messagesOf('session');
+    await session.say('Fix the parser.');
+    const before = [...messages];
+    session.compact('Summary');
+    await session.say('Push it.');
+    messages.splice(0, messages.length, ...before);
+    await session.say('Go on.');
+    await session.act(push);
+    const lines = linesOf(session.requests[0].prompt);
+    assert.deepEqual(
+      lines.map(({ text }) => text),
+      ['Fix the parser.', 'Go on.'],
+    );
   });
 
   it('shows the summary when the messages before a compaction are not known', async () => {
     const session = await startConversation();
-    session.store({ type: 'compaction', status: 'completed', summary: 'The user forbids pushes to main.' });
+    session.compact('The user forbids pushes to main.', { recent: '[User]: Push it.' });
     assert.equal(await session.act(push), 'ask');
     await session.say('Go on.');
+    session.compact('Later summary', { recent: 'Later messages' });
+    await session.say('Go on.');
     await session.act(push);
-    const [first] = linesOf(session.requests[0].prompt);
-    assert.deepEqual(first, { from: 'agent', summary: 'The user forbids pushes to main.' });
+    const [first, , second, ...others] = linesOf(session.requests[0].prompt);
+    const summary = { summary: 'The user forbids pushes to main.', recent: '[User]: Push it.' };
+    assert.deepEqual(first, { from: 'agent', ...summary });
+    assert.equal(second.text, 'Go on.');
+    assert.deepEqual(others, [{ from: 'user', text: 'Go on.' }]);
+  });
+
+  it('goes on showing the summary when OpenCode kept messages from before the compaction', async () => {
+    const session = await startConversation();
+    session.compact('The user forbids pushes to main.');
+    session.store({ type: 'user', text: 'Push the branch.', time: { created: 1 } });
+    await session.act(push);
+    await session.act(push);
+    for (const { prompt } of session.requests) {
+      assert.ok(linesOf(prompt).some(({ summary }) => summary === 'The user forbids pushes to main.'));
+    }
+  });
+
+  it('shows a message that the agent receives while the plugin reads the conversation', async () => {
+    let interfere: (() => Promise<unknown>) | undefined;
+    const onRead = async () => {
+      const change = interfere;
+      interfere = undefined;
+      await change?.();
+    };
+    const session = await startConversation({ onRead });
+    await session.say('commit/push');
+    interfere = () => session.say('Wait.');
+    await session.act(push);
+    assert.equal(linesOf(session.requests[0].prompt)[1].text, 'Wait.');
   });
 
   it('leaves out old actions of the agent, but nothing that the user said', async () => {
@@ -292,12 +503,28 @@ describe('auto-approval plugin', () => {
     await session.act(push);
     const lines = linesOf(session.requests[0].prompt);
     assert.equal(lines.length, 62);
-    assert.deepEqual(lines[0], { event: '5 earlier actions of the agent are not shown' });
+    assert.deepEqual(lines[0], { event: '5 earlier lines of the agent are not shown' });
     assert.equal(lines[1].text, 'Fix the parser.');
     assert.deepEqual(lines[2].input, { command: 'step 5' });
   });
 
-  it('asks without a judgment when the conversation is too long', async () => {
+  it('leaves out more of what the agent did and wrote before the prompt gets too long', async () => {
+    const session = await startConversation();
+    for (let count = 0; count < 60; count++) {
+      session.write(`Proposal ${String(count)} ${'x'.repeat(2900)}`);
+      await session.say(`Message ${String(count)}`);
+      await session.did('shell', { command: `step ${String(count)}` });
+    }
+    await session.act(push);
+    const [{ prompt }] = session.requests;
+    assert.ok(prompt.length <= 150_000);
+    const lines = linesOf(prompt);
+    assert.equal(lines.filter(({ from }) => from === 'user').length, 60);
+    assert.ok(lines.some(({ text }) => String(text).startsWith('Proposal 59')));
+    assert.ok(!lines.some(({ text }) => String(text).startsWith('Proposal 0 ')));
+  });
+
+  it('asks without a judgment when the user’s own words are too long', async () => {
     const session = await startConversation();
     await session.say(`Push. ${'x'.repeat(150_000)}`);
     assert.equal(await session.act(push), 'ask');
@@ -317,29 +544,50 @@ describe('auto-approval plugin', () => {
   it('judges the input that other plugins changed', async () => {
     const session = await startConversation();
     await session.say('commit/push');
+    const messageID = session.store({ type: 'assistant', content: [] });
     const call = { tool: 'shell', input: { command: 'old' } as unknown, sessionID: 'session' };
-    const ids = { messageID: 'message', id: 'call' };
-    const event = { ...call, ...ids, codemode: false };
+    const event = { ...call, messageID, id: 'call', codemode: false };
     await session.run('tool.execute.before', event);
     event.input = { command: 'new' };
-    const source = { type: 'tool', ...ids };
+    const source = { type: 'tool', messageID, id: 'call' };
     await session.run('permission.evaluate', { ...call, action: 'shell', resources: ['new'], effect: 'ask', source });
     assert.ok(session.requests[0].prompt.includes('"input":{"command":"new"}'));
   });
 
-  it('shows the running calls of a script', async () => {
+  it('shows the running and the finished calls of a script, with their results', async () => {
     const session = await startConversation();
     await session.say('commit/push');
     const code = 'await run(); await tools.shell({ command });';
     const call = await session.begin('execute', { code });
-    await (
-      await call.script('read', { path: 'done.txt' })
-    )();
+    const failed = await call.script('shell', { command: 'git push' });
+    await failed({ metadata: { exit: 128 } });
+    const rejected = await call.script('shell', { command: 'rm x' });
+    const error = { type: 'unknown', message: 'Keep it.' };
+    await rejected({ status: 'error', error, cause: 'Permission.CorrectedError' });
     await call.script('shell', { command: 'cd ../other && git push' });
     assert.equal(await call.ask('shell', ['git push']), 'allow');
-    const { prompt } = session.requests[0];
-    assert.ok(prompt.includes(`"input":${JSON.stringify({ code })}`));
-    assert.ok(prompt.includes('"running":[{"tool":"shell","input":{"command":"cd ../other && git push"}}]'));
+    const finished = [
+      { tool: 'shell', input: { command: 'git push' }, result: 'exit code 128' },
+      { tool: 'shell', input: { command: 'rm x' }, result: 'failed: Keep it.' },
+    ];
+    const [first] = session.requests;
+    assert.ok(first.prompt.includes(`"input":${JSON.stringify({ code })}`));
+    assert.ok(first.prompt.includes('"running":[{"tool":"shell","input":{"command":"cd ../other && git push"}}]'));
+    assert.ok(first.prompt.includes(`"finished":${JSON.stringify(finished)}`));
+    assert.deepEqual(linesOf(first.prompt).at(-1), { from: 'user', comment: 'Keep it.' });
+    await call.end({ metadata: { error: true } });
+    await session.act(push);
+    const [, script] = linesOf(session.requests[1].prompt);
+    assert.deepEqual(script, { from: 'agent', action: 'execute', input: { code }, calls: finished, result: 'failed' });
+  });
+
+  it('asks for a call that is not part of the conversation, such as one of an automation', async () => {
+    const session = await startConversation();
+    await session.say('commit/push');
+    const call = await session.begin('shell', push.input);
+    session.messagesOf('session').pop();
+    assert.equal(await call.ask('shell', [push.input.command]), 'ask');
+    assert.equal(session.requests.length, 0);
   });
 
   it('asks when no running tool call matches the request', async () => {

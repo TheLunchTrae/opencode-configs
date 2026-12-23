@@ -68,7 +68,7 @@ Read affected source before editing. Follow root authorization, tool-selection, 
   The `-f` rule also matches `--field`, `--raw-field`, and `-f` inside a path such as `contents/my-feature.md`.
   A `-X GET` read and a GraphQL query with `-f` also ask.
 - `plugins/auto-approval/` can approve an action that would ask, when the conversation shows that the user wants it.
-  See "Plugin contracts" before you change the push rules.
+  See "Plugin contracts" before you change the rules for pushes.
 - Local Git work runs without approval:
   commits, amends, rebases, merges, stashes, branch and tag changes, and worktrees.
   These Git rules ask because they discard uncommitted work:
@@ -327,7 +327,7 @@ Its permission `evaluate` hook sends the conversation, the action, and the state
 to a model through `experimental.generate.text`.
 One model judges every action from the same material.
 Do not add rules in code, counters, or phrase lists for single kinds of actions, such as pushes.
-What the model has to respect, such as that a push needs a request for that work, is in the prompt in `buildPrompt`.
+What the model has to respect, such as that a push needs a request for that work, is in the prompt in `renderPrompt`.
 When you change that prompt, try it on made-up conversations with a model like the configured one.
 
 These limits are in code, because a model can be wrong or misled:
@@ -339,6 +339,8 @@ These limits are in code, because a model can be wrong or misled:
 - The prompts of subagent sessions and of the memory maintenance session look like the user's, but the user did not
   write them. Those sessions and forks of them always ask.
 - A request without a running tool call asks, and so does a session without a message that the user typed.
+- A call whose message is not in the conversation asks. An automation runs its tools like this
+  in the session that created it, also when the user is away.
 - One tool call has at most 20 judgments, which bounds what a script in a loop can spend.
 
 The conversation comes from OpenCode's stored messages, so it survives a restart and leaves out undone messages.
@@ -346,23 +348,30 @@ Each line tells the model who wrote it, and only the user's lines can request so
 
 - Messages without metadata are the user's. Prompts from an agent carry `sessionOrigin` metadata,
   and prompts from an automation, a goal, or a background task are `synthetic` messages.
-- Answers to the `question` tool are the user's.
-- What the agent wrote is left out, except its last text before a message of the user,
+- Answers to the `question` tool are the user's. The agent wrote the question, so it is on a line of its own.
+- What the agent wrote is left out, except its last text before a message or an answer of the user,
   which explains a reply such as "yes". Any other text could only argue for the action.
+  The end time of the text decides, because the user can send a message while the agent still writes.
 - Earlier actions of the agent are shortened, and only the last 60 are shown.
+  In a conversation above the size limit, older actions and then older text of the agent are left out.
   Do not shorten or leave out what the user said: a cut could remove an instruction not to act.
-  Above the size limit the action asks.
-- OpenCode replaces the conversation with a summary when it compacts a session.
-  The plugin keeps the lines from before in memory. After a restart, the model sees the summary instead,
-  so an older request then no longer counts.
+  When the user's own words are above the limit, the action asks.
+- OpenCode replaces older messages with a summary when it compacts a session. The agent writes that summary.
+  OpenCode can prepare it in the background and use it several messages later, and no hook runs at that time.
+  Plugins cannot read the replaced messages, so the plugin remembers what it has seen of each session.
+  It reads the session when the user sends a message, when a summary is prepared, and for each judgment.
+  After a restart, the model sees the summary instead, so an older request then no longer counts.
 - The `prompt` hook adds messages that the agent has not received yet, because they can withdraw a request.
+  The hook also runs for prompts that OpenCode refuses. No event confirms those, so the next message removes them.
 - The event stream adds the user's replies to permission prompts.
-  The stored conversation does not show the replies to requests of a script or of other sessions.
   The model sees what the user declined in any session, because one agent can go on with the work of another.
+- The `execute.after` hook adds the results of calls, also of calls from a script, which OpenCode does not store.
+  Only the error type `Permission.CorrectedError` holds a comment of the user. The stored error looks the same
+  for the text of a deny rule or a plugin, so the plugin never shows stored errors as the user's words.
 
 The model judges the whole tool call, which the agent wrote, so the prompt tells it to treat that text as data.
 The call comes from `execute.before`, because other plugins can still change the stored input.
-A Code Mode request names its script, so the model sees the script and the script's running calls.
+A Code Mode request names its script, so the model sees the script with its running and finished calls.
 One call can raise several requests, such as `external_directory` and then `shell`. Each is judged.
 Access to a folder also covers the folders inside it for the rest of the call, until the user says something.
 The request for `../notes.txt` names the whole parent folder.
@@ -374,6 +383,8 @@ writes, are part of the user's message. Only the model's instructions separate s
 A plain `/goal` is not the user's message.
 An agent that calls the OpenCode server directly from the shell is not detected.
 The repository state is that of the project directory, also when the command works in another one.
+The prompt tells the model so. Git settings and hooks, which can change what a push does, are not shown.
+A restart loses the user's replies to prompts, and the messages that the agent had not received.
 The `model` option of its `opencode.jsonc` entry sets the model. Without the option, the plugin does nothing.
 A malformed model fails the plugin at startup, which only the OpenCode log shows.
 The `log` option names a file that receives each decision about an action that would ask, as JSON lines:

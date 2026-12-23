@@ -84,6 +84,7 @@ export const approvalFixture = async (
     provider,
     /** True while the project file that the scripted calls remove is still there. */
     kept: () => existsSync(old),
+    exists: (name: string) => existsSync(join(fixture.project, name)),
     /** The prompts that asked the model to judge an action, oldest first. */
     judged: () =>
       provider.requests
@@ -145,6 +146,11 @@ export const approvalFixture = async (
         cancel: (messageID: string) => api('DELETE', `${session}/inbox/${messageID}`),
         /** Replaces the conversation with a summary, which the model writes. */
         compact: () => api('POST', `${session}/compact`, '-d', '{}'),
+        /** The number of times that the session finished its work. */
+        finished: async () => {
+          const list = (await api('GET', `${session}/message`)) as { data: { type: string }[] };
+          return list.data.filter(({ type }) => type === 'idle').length;
+        },
         interrupt: () => api('session.interrupt', '--param', `sessionID=${sessionID}`),
         /** Waits for a request that asks the user about `command`, and returns its ID. */
         asked: (command: string) =>

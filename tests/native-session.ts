@@ -42,16 +42,25 @@ const readBody = async (request: IncomingMessage): Promise<string> => {
   return Buffer.concat(chunks).toString('utf8');
 };
 
-const chunk = (delta: Record<string, unknown>, finish: string | null): string =>
+const chunk = (delta: Record<string, unknown>, finish: string | null, usage?: Record<string, number>): string =>
   `data: ${JSON.stringify({
     id: 'fixture',
     object: 'chat.completion.chunk',
     created: 0,
     model: 'fixture',
     choices: [{ index: 0, delta, finish_reason: finish }],
+    usage,
   })}\n\n`;
 
-const reply = (response: ServerResponse, stream: boolean, call: ToolCall | undefined, text: string): void => {
+interface Answer {
+  readonly call: ToolCall | undefined;
+  readonly text: string;
+  /** The size of the conversation that the provider reports. */
+  readonly promptTokens: number;
+}
+
+const reply = (response: ServerResponse, stream: boolean, { call, text, promptTokens }: Answer): void => {
+  const usage = { prompt_tokens: promptTokens, completion_tokens: 1, total_tokens: promptTokens + 1 };
   const toolCalls =
     call === undefined
       ? undefined
@@ -79,7 +88,7 @@ const reply = (response: ServerResponse, stream: boolean, call: ToolCall | undef
             finish_reason: finish,
           },
         ],
-        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        usage,
       }),
     );
     return;
@@ -91,7 +100,7 @@ const reply = (response: ServerResponse, stream: boolean, call: ToolCall | undef
       null,
     ),
   );
-  response.write(chunk({}, finish));
+  response.write(chunk({}, finish, usage));
   response.end('data: [DONE]\n\n');
 };
 
@@ -104,6 +113,7 @@ export const startMockProvider = async (...initialCalls: readonly ToolCall[]) =>
   let calls = initialCalls;
   let next = 0;
   let answer = 'Fixture finished.';
+  let promptTokens = 1;
   const server = createServer((request, response) => {
     readBody(request)
       .then((raw) => {
@@ -118,7 +128,7 @@ export const startMockProvider = async (...initialCalls: readonly ToolCall[]) =>
         if (offered) {
           next++;
         }
-        reply(response, body.stream === true, offered ? call : undefined, answer);
+        reply(response, body.stream === true, { call: offered ? call : undefined, text: answer, promptTokens });
       })
       .catch(() => response.writeHead(500).end());
   });
@@ -136,6 +146,10 @@ export const startMockProvider = async (...initialCalls: readonly ToolCall[]) =>
     /** Sets the text of every answer that is not a scripted tool call. */
     answerWith: (text: string) => {
       answer = text;
+    },
+    /** Sets the size of the conversation that the next answers report. */
+    reportSize: (tokens: number) => {
+      promptTokens = tokens;
     },
     /** True when every scripted tool call was sent to OpenCode. */
     toolOffered: () => next === calls.length,

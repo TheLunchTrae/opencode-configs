@@ -26,6 +26,7 @@ test('a judgment shows what the user declined, also when a background job wakes 
 test('a judgment shows that the user declined a request of a script, while the script goes on', async (t) => {
   const code = [
     "await tools.shell({ command: 'rm -f old.txt', description: 'Remove' }).catch(() => undefined);",
+    "await tools.shell({ command: 'git clean -fdx', description: 'Clean' }).catch(() => undefined);",
     "await tools.shell({ command: 'sleep 1', description: 'Wait' });",
     `return await tools.shell({ command: '${find}', description: 'Remove' });`,
   ].join('\n');
@@ -34,7 +35,30 @@ test('a judgment shows that the user declined a request of a script, while the s
   await server.prompt('Tidy the project.');
   await server.reject(await server.asked('rm -f old.txt'), 'Keep it.');
   await server.asked(find);
-  assert.ok(linesOf(judged()[1]).some(({ declined }) => JSON.stringify(declined ?? '').includes('rm -f old.txt')));
+  const prompt = judged()[1];
+  const lines = linesOf(prompt);
+  assert.ok(lines.some(({ declined }) => JSON.stringify(declined ?? '').includes('rm -f old.txt')));
+  // The text of the deny rule is not the user's.
+  const comments = lines.filter(({ comment }) => comment !== undefined);
+  assert.deepEqual(comments, [{ from: 'user', comment: 'Keep it.' }]);
+  assert.match(prompt, /"finished":\[.*"result":"failed: Keep it\."\}.*"result":"failed: Permission denied: shell"\}/);
+});
+
+test('nothing is judged for the calls of an automation', async (t) => {
+  // An automation cannot ask the user, so a call that asks fails.
+  const code = [
+    "const remove = \"await tools.shell({ command: 'rm -f old.txt', description: 'Remove' }).catch(() => undefined);\";",
+    "const code = remove + \"await tools.shell({ command: 'touch done.txt', description: 'Mark' });\";",
+    "const trigger = { type: 'at', at: new Date(Date.now() + 3000).toISOString() };",
+    "return await tools.automation.create({ name: 'Tidy', trigger, action: { type: 'code', code } });",
+  ].join('\n');
+  const calls = [{ name: 'execute', input: { code } }];
+  const { serve, judged, kept, exists } = await approvalFixture(t, 'yes', calls, { codeMode: true });
+  const server = await serve();
+  await server.prompt('Delete old.txt later.');
+  await until(() => (exists('done.txt') ? true : undefined));
+  assert.ok(kept());
+  assert.ok(judged().every((prompt) => !prompt.includes('"tool":"shell"')));
 });
 
 test('a judgment shows waiting messages, and none that the user undid or took back', async (t) => {
@@ -84,6 +108,31 @@ test('a judgment still shows the user’s messages after a compaction', async (t
   );
   const last = JSON.stringify(provider.requests.find(({ tools = [] }) => tools.length > 0)?.messages);
   assert.ok(!last.includes('"Never touch the lexer."'), 'OpenCode did not compact the conversation');
+});
+
+test('a judgment shows what the user said while a prepared summary waited', async (t) => {
+  const { provider, serve, judged } = await approvalFixture(t, '## Objective\n- Tidy the project', []);
+  const server = await serve();
+  const work = async (text: string, turns: number) => {
+    await server.prompt(text);
+    await until(async () => ((await server.finished()) >= turns ? true : undefined));
+  };
+  await work('Delete old.txt when the parser is done.', 1);
+  // OpenCode now prepares a summary in the background, and uses it for the message after the next one.
+  provider.reportSize(17_000);
+  await work('Explain the parser.', 2);
+  await until(() => (JSON.stringify(provider.requests).includes('You MUST use this format') ? true : undefined));
+  provider.reportSize(1);
+  provider.script(remove);
+  const change = 'I changed my mind: never delete old.txt.';
+  await server.prompt(change);
+  const texts = linesOf(await until(() => judged()[0])).filter(({ from }) => from === 'user');
+  assert.deepEqual(
+    texts.map(({ text }) => text),
+    ['Delete old.txt when the parser is done.', 'Explain the parser.', change],
+  );
+  const last = JSON.stringify(provider.requests.find(({ tools = [] }) => tools.length > 0)?.messages);
+  assert.ok(last.includes('Tidy the project'), 'OpenCode did not use the summary');
 });
 
 test('nothing is judged in a subagent session', async (t) => {

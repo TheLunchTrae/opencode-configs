@@ -26,8 +26,18 @@ interface Options {
   readonly answer?: string | (() => Promise<{ text: string }>);
   /** What OpenCode says about a session. */
   readonly describeSession?: (sessionID: string) => Record<string, unknown>;
+  /** Runs while the plugin waits for the stored conversation, which then misses what this adds. */
+  readonly onRead?: () => Promise<unknown>;
   readonly options?: Record<string, unknown>;
   readonly directory?: string;
+}
+
+/** How a tool call ended. */
+interface State {
+  readonly status?: 'completed' | 'error';
+  readonly metadata?: Record<string, unknown>;
+  readonly error?: { readonly type: string; readonly message: string };
+  readonly cause?: string;
 }
 
 /** The lines of the conversation in a request to the judging model. */
@@ -42,6 +52,7 @@ export const linesOf = (prompt: string): Record<string, unknown>[] =>
 export const startConversation = async ({
   answer = 'yes',
   describeSession = () => ({}),
+  onRead = () => Promise.resolve(),
   options = {},
   directory = '/project',
 }: Options = {}) => {
@@ -71,7 +82,11 @@ export const startConversation = async ({
         location: { directory },
         ...describeSession(sessionID),
       }),
-      context: async ({ sessionID }: { sessionID: string }) => structuredClone(messagesOf(sessionID)),
+      context: async ({ sessionID }: { sessionID: string }) => {
+        const messages = structuredClone(messagesOf(sessionID));
+        await onRead();
+        return messages;
+      },
     },
     experimental: {
       generate: {
@@ -84,7 +99,14 @@ export const startConversation = async ({
   });
 
   let last = 0;
-  const now = () => (last = Math.max(last + 1, Date.now()));
+  /** The time, which grows with each call. It waits for that, because the plugin compares it with the real time. */
+  const now = (): number => {
+    const previous = last;
+    while (last <= previous) {
+      last = Date.now();
+    }
+    return last;
+  };
   let count = 0;
   const unique = (prefix: string) => `${prefix}_${String(count++).padStart(4, '0')}`;
   const store = (message: Record<string, unknown>, sessionID = 'session') => {
@@ -93,8 +115,17 @@ export const startConversation = async ({
     return id;
   };
   const emit = async (type: string, data: Record<string, unknown> = {}) => {
+    now();
     stream.send({ type, data: { sessionID: 'session', ...data } });
     await sleep(3);
+  };
+
+  /** Tells the plugin that a tool call ended. `cause` is the kind of an error. */
+  const finish = async (call: Record<string, unknown>, { status, metadata, error, cause }: State = {}) => {
+    now();
+    const outcome =
+      status === 'error' ? { error: { message: error?.message, error: { _tag: cause } } } : { result: { metadata } };
+    await run('tool.execute.after', { ...call, status: status ?? 'completed', ...outcome });
   };
 
   /** Starts a tool call, which can raise several requests before it ends. */
@@ -119,12 +150,13 @@ export const startConversation = async ({
       /** Starts a call from a Code Mode script, and returns a function that ends it. */
       script: async (inner: string, innerInput: unknown) => {
         const child = { tool: inner, input: innerInput, sessionID, messageID, id: unique('inner'), codemode: true };
+        now();
         await run('tool.execute.before', child);
-        return () => run('tool.execute.after', { ...child, status: 'completed' });
+        return (state?: State) => finish(child, state);
       },
-      end: async (state: Record<string, unknown> = { status: 'completed', metadata: {} }) => {
-        part.state = { input, content: [], ...state };
-        await run('tool.execute.after', { ...call, status: state.status });
+      end: async ({ cause, ...state }: State = {}) => {
+        await finish(call, { ...state, cause });
+        part.state = { input, content: [], status: 'completed', metadata: {}, ...state };
       },
     };
   };
@@ -136,21 +168,32 @@ export const startConversation = async ({
     emit,
     begin,
     messagesOf,
+    /** Replaces the stored messages with a summary. The `compaction` hook ran earlier, if at all. */
+    compact: (summary: string, metadata?: Record<string, unknown>) => {
+      messagesOf('session').length = 0;
+      return store({ type: 'compaction', status: 'completed', summary, metadata });
+    },
     /** Ends the event stream with an error. */
     breakStream: () => {
       stream.fail(new Error('stream lost'));
     },
-    /** Sends a message of the user, which the agent receives at once unless `waits` is set. */
+    /** Sends a message of the user, which the agent receives at once unless `waits` or `refused` is set. */
     say: async (
       text: string,
       {
         sessionID = 'session',
         metadata,
         waits = false,
-      }: { sessionID?: string; metadata?: Record<string, unknown>; waits?: boolean } = {},
+        refused = false,
+      }: { sessionID?: string; metadata?: Record<string, unknown>; waits?: boolean; refused?: boolean } = {},
     ) => {
       const messageID = unique('msg');
+      now();
       await run('session.prompt', { sessionID, messageID, prompt: { text }, metadata });
+      if (refused) {
+        return messageID;
+      }
+      await emit('session.inbox.enqueued', { sessionID, inboxID: messageID });
       if (!waits) {
         messagesOf(sessionID).push({
           id: messageID,
@@ -165,9 +208,12 @@ export const startConversation = async ({
     },
     /** Adds text that the agent wrote. */
     write: (text: string, sessionID?: string) =>
-      store({ type: 'assistant', content: [{ type: 'text', text }] }, sessionID),
+      store(
+        { type: 'assistant', content: [{ type: 'text', text }], time: { created: now(), completed: now() } },
+        sessionID,
+      ),
     /** Adds a tool call that has ended and that needed no approval. */
-    did: async (tool: string, input: unknown, state?: Record<string, unknown>) => (await begin(tool, input)).end(state),
+    did: async (tool: string, input: unknown, state?: State) => (await begin(tool, input)).end(state),
     /** Runs a tool call that raises one request, and returns the effect of that request. */
     act: async ({ tool = 'shell', input, permission = tool, sessionID, effect, ...rest }: Request) => {
       const command = (input as { command?: string } | undefined)?.command;
