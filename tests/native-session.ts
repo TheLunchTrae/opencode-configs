@@ -14,6 +14,8 @@ export const repository = fileURLToPath(new URL('../', import.meta.url));
 export interface ToolCall {
   readonly name: string;
   readonly input: Record<string, unknown>;
+  /** What the agent writes before the call, in the same message. */
+  readonly text?: string;
 }
 
 interface ChatMessage {
@@ -84,7 +86,11 @@ const reply = (response: ServerResponse, stream: boolean, { call, text, promptTo
         choices: [
           {
             index: 0,
-            message: { role: 'assistant', content: call === undefined ? text : null, tool_calls: toolCalls },
+            message: {
+              role: 'assistant',
+              content: call === undefined ? text : (call.text ?? null),
+              tool_calls: toolCalls,
+            },
             finish_reason: finish,
           },
         ],
@@ -96,7 +102,9 @@ const reply = (response: ServerResponse, stream: boolean, { call, text, promptTo
   response.writeHead(200, { 'content-type': 'text/event-stream' });
   response.write(
     chunk(
-      call === undefined ? { role: 'assistant', content: text } : { role: 'assistant', tool_calls: toolCalls },
+      call === undefined
+        ? { role: 'assistant', content: text }
+        : { role: 'assistant', content: call.text, tool_calls: toolCalls },
       null,
     ),
   );

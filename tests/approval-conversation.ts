@@ -64,10 +64,15 @@ export const startConversation = async ({
     return messages;
   };
   // Server events reach the plugin through a stream, so `emit` gives the plugin time to read each one.
-  const stream = { send: (_event: unknown): void => undefined, fail: (_error: Error): void => undefined };
-  const subscribe = async function* () {
+  const stream = {
+    types: [] as readonly string[],
+    send: (_event: unknown): void => undefined,
+    fail: (_error: Error): void => undefined,
+  };
+  const subscribe = async function* ({ types }: { types: readonly string[] }) {
     for (;;) {
       yield await new Promise((resolve, reject) => {
+        stream.types = types;
         stream.send = resolve;
         stream.fail = reject;
       });
@@ -114,10 +119,11 @@ export const startConversation = async ({
     messagesOf(sessionID).push({ id, time: { created: now() }, ...message } as unknown as Message);
     return id;
   };
-  const emit = async (type: string, data: Record<string, unknown> = {}) => {
-    now();
-    stream.send({ type, data: { sessionID: 'session', ...data } });
-    await sleep(3);
+  const emit = async (type: string, data: Record<string, unknown> = {}, created = now()) => {
+    if (stream.types.includes(type)) {
+      stream.send({ type, created, data: { sessionID: 'session', ...data } });
+      await sleep(3);
+    }
   };
 
   /** Tells the plugin that a tool call ended. `cause` is the kind of an error. */
@@ -129,7 +135,11 @@ export const startConversation = async ({
   };
 
   /** Starts a tool call, which can raise several requests before it ends. */
-  const begin = async (tool: string, input: unknown, sessionID = 'session') => {
+  const begin = async (
+    tool: string,
+    input: unknown,
+    { sessionID = 'session', messageID: sameMessage }: { sessionID?: string; messageID?: string } = {},
+  ) => {
     const id = unique('call');
     const part: Record<string, unknown> = {
       type: 'tool',
@@ -138,10 +148,11 @@ export const startConversation = async ({
       state: { status: 'running', input, metadata: {} },
       time: { created: now() },
     };
-    const messageID = store({ type: 'assistant', content: [part] }, sessionID);
+    const messageID = sameMessage ?? store({ type: 'assistant', content: [part] }, sessionID);
     const call = { tool, input, sessionID, messageID, id, codemode: false };
     await run('tool.execute.before', call);
     return {
+      messageID,
       /** Raises a permission request, and returns its effect. */
       ask: async (action: string, resources: string[], effect = 'ask') => {
         const event = { sessionID, action, resources, effect, source: { type: 'tool', messageID, id } };
@@ -193,7 +204,8 @@ export const startConversation = async ({
       if (refused) {
         return messageID;
       }
-      await emit('session.inbox.enqueued', { sessionID, inboxID: messageID });
+      const item = { type: 'user', payload: { text, metadata }, delivery: 'steer' };
+      await emit('session.inbox.enqueued', { sessionID, inboxID: messageID, item });
       if (!waits) {
         messagesOf(sessionID).push({
           id: messageID,
@@ -217,7 +229,7 @@ export const startConversation = async ({
     /** Runs a tool call that raises one request, and returns the effect of that request. */
     act: async ({ tool = 'shell', input, permission = tool, sessionID, effect, ...rest }: Request) => {
       const command = (input as { command?: string } | undefined)?.command;
-      const call = await begin(tool, input, sessionID);
+      const call = await begin(tool, input, { sessionID });
       const result = await call.ask(permission, rest.resources ?? (command === undefined ? [] : [command]), effect);
       await call.end();
       return result;

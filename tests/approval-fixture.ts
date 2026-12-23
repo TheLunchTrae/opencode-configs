@@ -140,6 +140,8 @@ export const approvalFixture = async (
         /** Undoes a message and the later ones. OpenCode refuses this while the session works. */
         undo: (messageID: string) =>
           api('POST', `${session}/revert/stage`, '-d', JSON.stringify({ messageID, files: false })),
+        /** Makes the last undo final, as the terminal does before it sends the next message. */
+        confirmUndo: () => api('POST', `${session}/revert/commit`, '-d', '{}'),
         /** Takes back the last undo. */
         restore: () => api('DELETE', `${session}/revert`),
         /** Takes a message out of the queue. */
@@ -150,6 +152,17 @@ export const approvalFixture = async (
         finished: async () => {
           const list = (await api('GET', `${session}/message`)) as { data: { type: string }[] };
           return list.data.filter(({ type }) => type === 'idle').length;
+        },
+        /** Waits for a question of the agent, and answers it. */
+        answer: async (value: string) => {
+          const form = await until(async () => {
+            const { data } = (await api('GET', `${session}/form`)) as {
+              data: { id: string; fields: { key: string }[] }[];
+            };
+            return data.at(0);
+          });
+          const answer = Object.fromEntries(form.fields.map(({ key }) => [key, value]));
+          await api('POST', `${session}/form/${form.id}/reply`, '-d', JSON.stringify({ answer }));
         },
         interrupt: () => api('session.interrupt', '--param', `sessionID=${sessionID}`),
         /** Waits for a request that asks the user about `command`, and returns its ID. */

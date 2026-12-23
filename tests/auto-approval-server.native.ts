@@ -135,6 +135,48 @@ test('a judgment shows what the user said while a prepared summary waited', asyn
   assert.ok(last.includes('Tidy the project'), 'OpenCode did not use the summary');
 });
 
+test('a judgment does not show an undone message that waited during a compaction', async (t) => {
+  const { provider, serve, judged } = await approvalFixture(t, '## Objective\n- Tidy the project', []);
+  const server = await serve();
+  await server.prompt('Fix the parser.');
+  await until(async () => ((await server.finished()) >= 1 ? true : undefined));
+  // The size makes OpenCode compact after the command, while the queued message still waits.
+  provider.reportSize(17_000);
+  provider.script({ name: 'shell', input: { command: 'sleep 5', description: 'Wait' } });
+  await server.prompt('Run the tests.');
+  await until(() => (provider.toolOffered() ? true : undefined));
+  provider.reportSize(1);
+  const undone = await server.prompt('Then delete old.txt.', 'queue');
+  await until(() => (JSON.stringify(provider.requests).includes('Then delete old.txt.') ? true : undefined));
+  assert.ok(JSON.stringify(provider.requests).includes('You MUST use this format'), 'OpenCode did not compact');
+  await until(async () => ((await server.finished()) >= 2 ? true : undefined));
+  await server.undo(undone);
+  await server.confirmUndo();
+  provider.script(remove);
+  await server.prompt('Only tell me how large old.txt is.');
+  const texts = linesOf(await until(() => judged()[0])).filter(({ from }) => from === 'user');
+  assert.deepEqual(
+    texts.map(({ text }) => text),
+    ['Fix the parser.', 'Run the tests.', 'Only tell me how large old.txt is.'],
+  );
+});
+
+test('a judgment shows the plan that the agent wrote in the same message as its question', async (t) => {
+  const text = 'The plan: fix the lexer, then delete old.txt.';
+  const question = { question: 'Shall I start?', header: 'Start', options: [{ label: 'Yes', description: 'Start' }] };
+  const calls = [{ name: 'question', input: { questions: [question] }, text }, remove];
+  const { serve, judged } = await approvalFixture(t, 'yes', calls);
+  const server = await serve();
+  await server.prompt('Tidy the project.');
+  await server.answer('Yes');
+  assert.deepEqual(linesOf(await until(() => judged()[0])), [
+    { from: 'user', text: 'Tidy the project.' },
+    { from: 'agent', text },
+    { from: 'agent', questions: [question] },
+    { from: 'user', answers: [['Yes']] },
+  ]);
+});
+
 test('nothing is judged in a subagent session', async (t) => {
   const { serve, judged, kept } = await approvalFixture(t, 'yes', [remove]);
   const server = await serve(true);
