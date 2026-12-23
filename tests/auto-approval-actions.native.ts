@@ -38,6 +38,19 @@ test('a requested read outside the project runs without a prompt', async (t) => 
   assert.match(judged()[0], /external_directory/);
 });
 
+test('a script that reads several files of a requested folder outside the project is judged once', async (t) => {
+  const code = [
+    "const { content } = await tools.read({ path: '../sibling/one.txt' });",
+    "return content + (await Bun.file('../sibling/deep/two.txt').text());",
+  ].join('\n');
+  const { provider, run, judged } = await approvalFixture(t, 'yes', [{ name: 'execute', input: { code } }], {
+    codeMode: true,
+  });
+  assertToolRan(await run('Look through ../sibling.'), provider.toolOffered());
+  assert.match(provider.results()[0], /FirstSecond/);
+  assert.equal(judged().length, 1);
+});
+
 test('a requested action from a Code Mode script runs without a prompt', async (t) => {
   const code = "return await tools.shell({ command: 'rm -f old.txt', description: 'Remove the file' });";
   const { provider, run, kept, judged } = await approvalFixture(t, 'yes', [{ name: 'execute', input: { code } }], {

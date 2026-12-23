@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -892,10 +892,179 @@ describe('auto-approval plugin', () => {
       const action = { tool: 'execute', input, permission: 'external_directory', resources: ['/home/*'] };
       assert.ok(requests[0].prompt.includes(JSON.stringify(action)));
       assert.ok(!requests[0].prompt.includes('write them'));
-      // A second operation of the script with the same request is not judged again.
+      // The judgment covered every operation of the script, so a second one with the same request is not judged again.
       const write = { ...inner, tool: 'write', action: 'external_directory', resources: ['/home/*'] };
-      assert.equal(await act({ ...write, input: { path: '../notes.txt', content: 'Notes' } }), 'ask');
+      assert.equal(await act({ ...write, input: { path: '../notes.txt', content: 'Notes' } }), 'allow');
       assert.equal(requests.length, 1);
+    });
+
+    describe('access to a folder outside the project', () => {
+      const code = "for (const path of await tools.glob({ path: '../sibling' })) await tools.read({ path })";
+      const startScript = async (answer: Parameters<typeof setup>[0] = 'yes') => {
+        const tools = await setup(answer);
+        await tools.say('Look through ../sibling.');
+        const script = await tools.begin({ tool: 'execute', input: { code } });
+        const access = (...resources: string[]) =>
+          tools.act({
+            tool: 'read',
+            input: { path: 'file' },
+            script: script.id,
+            messageID: script.messageID,
+            action: 'external_directory',
+            resources,
+          });
+        return { ...tools, script, access };
+      };
+
+      it('covers the folder and its subfolders for the rest of one script', async () => {
+        const { access, act, requests } = await startScript();
+        assert.equal(await access('/work/sibling/*'), 'allow');
+        assert.equal(await access('/work/sibling/*'), 'allow');
+        assert.equal(await access('/work/sibling/src/deep/*'), 'allow');
+        assert.equal(await access('/work/sibling/a/*', '/work/sibling/b/*'), 'allow');
+        assert.equal(requests.length, 1);
+        assert.match(requests[0].prompt, /also covers the folders inside it/);
+        for (const [index, other] of ['/work/sibling-2/*', '/work/*', '/work/sibling/../secret/*'].entries()) {
+          assert.equal(await access(other), 'allow');
+          assert.equal(requests.length, index + 2, other);
+        }
+        // Another script is judged on its own.
+        const next = { tool: 'execute', input: { code: 'other' }, action: 'external_directory' };
+        assert.equal(await act({ ...next, resources: ['/work/sibling/*'] }), 'allow');
+        assert.equal(requests.length, 5);
+      });
+
+      it('covers only the exact folder when it is broad', async () => {
+        const parent = join(directory, '..');
+        const windowsHome = homedir().replaceAll('/', '\\');
+        for (const folder of [
+          '',
+          'D:',
+          parent,
+          parent.toUpperCase(),
+          homedir(),
+          windowsHome,
+          'vm:/work/sibling',
+          '//server/share',
+        ]) {
+          const { access, requests } = await startScript();
+          assert.equal(await access(`${folder}/*`), 'allow');
+          assert.equal(await access(`${folder}/*`), 'allow');
+          assert.equal(requests.length, 1, folder);
+          assert.equal(await access(`${folder}/other/*`), 'allow');
+          assert.equal(requests.length, 2, folder);
+        }
+      });
+
+      it('covers only requests whose every folder is approved', async () => {
+        const answers = ['yes', 'no'];
+        const { access, requests } = await startScript(() => Promise.resolve({ text: answers.shift() ?? 'no' }));
+        assert.equal(await access('/work/sibling/*'), 'allow');
+        assert.equal(await access('/work/sibling/a/*', '/work/secret/*'), 'ask');
+        assert.equal(requests.length, 2);
+        // A request of the call was left to the user, so the approval ends.
+        assert.equal(await access('/work/sibling/*'), 'ask');
+        assert.equal(requests.length, 2);
+      });
+
+      it('covers only the call that asked', async () => {
+        const { access, act, script, requests } = await startScript();
+        assert.equal(await access('/work/sibling/*'), 'allow');
+        const read = {
+          tool: 'read',
+          input: { path: 'a' },
+          action: 'external_directory',
+          resources: ['/work/sibling/*'],
+        };
+        assert.equal(await act({ ...read, id: 'other', messageID: script.messageID }), 'allow');
+        assert.equal(requests.length, 2);
+        assert.equal(await act({ ...read, id: script.id, messageID: 'other' }), 'allow');
+        assert.equal(requests.length, 3);
+      });
+
+      it('is judged again for the same call later in the turn', async () => {
+        const { say, act, requests } = await setup();
+        await say('Run the tests in ../sibling until they pass.');
+        const input = { command: 'npm test', workdir: '../sibling' };
+        for (const count of [1, 2]) {
+          const call = { tool: 'shell', input, action: 'external_directory', resources: ['/work/sibling/*'] };
+          assert.equal(await act(call), 'allow');
+          assert.equal(requests.length, count);
+        }
+        assert.equal(requests[1].prompt, requests[0].prompt);
+      });
+
+      it('covers no other action of the script', async () => {
+        const answers = ['yes', 'no'];
+        const { access, act, script, requests } = await startScript(() =>
+          Promise.resolve({ text: answers.shift() ?? 'no' }),
+        );
+        assert.equal(await access('/work/sibling/*'), 'allow');
+        const inner = { script: script.id, messageID: script.messageID };
+        const edit = { tool: 'edit', input: { path: '../sibling/a.txt' }, resources: ['/work/sibling/a.txt'] };
+        assert.equal(await act({ ...inner, ...edit }), 'ask');
+        assert.doesNotMatch(requests[1].prompt, /also covers the folders inside it/);
+        assert.equal(requests.length, 2);
+      });
+
+      it('asks for the rest of a script after the model refused the folder', async () => {
+        const { access, requests } = await startScript('no');
+        assert.equal(await access('/work/sibling/*'), 'ask');
+        assert.equal(await access('/work/sibling/*'), 'ask');
+        assert.equal(await access('/work/sibling/src/*'), 'ask');
+        assert.equal(requests.length, 1);
+      });
+
+      it('stays refused for the same call later in the turn, and later judgments know of the refusal', async () => {
+        const { say, act, begin, run, requests } = await setup('no');
+        await say('Read the parser.');
+        const input = { path: '../sibling/a.txt' };
+        const read = { tool: 'read', input, action: 'external_directory', resources: ['/work/sibling/*'] };
+        assert.equal(await act(read), 'ask');
+        assert.equal(await act(read), 'ask');
+        assert.equal(requests.length, 1);
+        const other = await begin({ tool: 'read', input: { path: '../other/a.txt' } });
+        const source = { type: 'tool', messageID: other.messageID, id: other.id };
+        const request = { sessionID: 'session', action: 'external_directory', resources: ['/work/other/*'] };
+        await run('permission.evaluate', { ...request, effect: 'ask', source });
+        assert.equal(requests.length, 2);
+        assert.ok(requests[1].prompt.includes('"approved":false'));
+        assert.ok(requests[1].prompt.includes('/work/sibling/*'));
+      });
+
+      it('is judged again after a new message, and ends with the turn', async () => {
+        const answers = ['yes', 'no'];
+        const { access, say, requests } = await startScript(() => Promise.resolve({ text: answers.shift() ?? 'no' }));
+        assert.equal(await access('/work/sibling/*'), 'allow');
+        await say('Stop reading ../sibling.');
+        assert.equal(await access('/work/sibling/*'), 'ask');
+        assert.equal(requests.length, 2);
+        assert.match(requests[1].prompt, /Stop reading/);
+
+        const other = await startScript();
+        assert.equal(await other.access('/work/sibling/*'), 'allow');
+        await other.emit('permission.replied', { reply: 'reject' });
+        assert.equal(await other.access('/work/sibling/*'), 'ask');
+      });
+
+      it('has its own limit, and leaves the access of earlier scripts out of later judgments', async () => {
+        const { say, act, shell, requests } = await setup();
+        await say('Move the parser to ../sibling and open a PR.');
+        const run = (index: number) =>
+          act({
+            tool: 'execute',
+            input: { code: `step ${String(index)}` },
+            action: 'external_directory',
+            resources: ['/work/sibling/*'],
+          });
+        for (let index = 0; index < 100; index++) {
+          assert.equal(await run(index), 'allow');
+        }
+        assert.ok(requests[99].prompt.includes('were left to the user:\n[]\n'));
+        assert.equal(await shell(create), 'allow');
+        assert.equal(await run(100), 'ask');
+        assert.equal(requests.length, 101);
+      });
     });
 
     it('keeps the prompt for a request without a known running call', async () => {

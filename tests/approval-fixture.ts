@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { type AddressInfo, createServer } from 'node:net';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
@@ -70,6 +70,9 @@ export const approvalFixture = async (
   const old = join(fixture.project, 'old.txt');
   await writeFile(old, 'Old');
   await writeFile(join(fixture.root, 'outside.txt'), 'Outside');
+  await mkdir(join(fixture.root, 'sibling', 'deep'), { recursive: true });
+  await writeFile(join(fixture.root, 'sibling', 'one.txt'), 'First');
+  await writeFile(join(fixture.root, 'sibling', 'deep', 'two.txt'), 'Second');
   return {
     provider,
     /** True while the project file that the scripted calls remove is still there. */

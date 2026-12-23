@@ -361,7 +361,7 @@ so its instructions tell it to treat that text as data. This path has fewer limi
   Nothing is approved from then until the next message, also when background work or an agent wakes the session.
   The `experimental.idle` hook reports idle. It does not run after an interruption or a failure,
   and no tool hook runs after a rejection without feedback, so the plugin also reads those three from the event stream.
-  The plugin reads the stream again after it ends or fails, and the log notes the loss.
+  The plugin reads the stream again after it ends or fails, and the log, when it is on, notes the loss.
   A rejection or an interruption also uses up the messages for a push.
   A message that the user sends just before they interrupt belongs to the turn that the interruption ends.
   A call that was left to the user and ends with an error ends the turn as well.
@@ -388,9 +388,18 @@ so its instructions tell it to treat that text as data. This path has fewer limi
 - Judgments of one session run one at a time, and the model sees the actions that it judged earlier in the turn.
 - The same action is judged once in a turn, and a turn has at most 20 judgments.
   Only identical actions count as the same.
+- `external_directory` requests ask for access to a folder, not for one action, so their rules differ.
+  An approval holds for the rest of the call that asked, and covers the folder and the folders inside it.
+  The request for `../notes.txt` names the whole parent folder.
+  So a root, a folder that holds the project or the home folder, and a path on another machine or a network share
+  cover only themselves.
+  A new message ends the approval, and the call is judged again.
+  Approved access is not used up: a later call is judged even when it is the same, such as a second test run,
+  and the model is not told about the earlier approval.
+  A turn has at most 100 of these judgments, because work in another repository takes many calls.
 - A permission request names its tool call. A Code Mode request names the script instead.
   A script can also read and write files itself, and such a request looks the same as one from its tool calls.
-  The model therefore judges the script, and the same request of one script is judged once.
+  The model therefore judges the script, and a repeated request of one script asks, except for access to a folder.
   A shell request also shows the script's running shell call that contains its resources,
   and asks when no call or several different calls do.
 - A request without a known running call asks.
