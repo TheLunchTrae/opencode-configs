@@ -137,7 +137,7 @@ const ANY_PUSH = new RegExp(
 // command always asks, so that only checked pushes can be approved.
 const MAYBE_PUSH = /\bgit\b.+\bpush\b/is;
 // Text with `git` and a separate word `push`, also as quoted arguments in a script, and commands that only mention them.
-const PUSH_WORD = /\bgit(?:\.exe)?["']?[\s"'\\,](?:.*[\s"'\\])?push(?=$|[\s"'\\;&|<>)`])/is;
+const PUSH_WORD = /\bgit(?:\.exe)?["']?[\s"'\\](?:.*[\s"'\\])?push(?=$|[\s"'\\;&|<>)`])/is;
 const PUSH_MENTION = /^(?:git (?:-\S+ )*(?:stash push|grep)|e?grep|rg)(?:\s|$)/;
 // Commands that agents combine with a push and that cannot change which repository or branch it uses.
 const COMPANION =
@@ -796,6 +796,8 @@ export default Plugin.define({
     await context.tool.hook('execute.before', (event) => {
       const { id, messageID, tool, codemode, input } = event;
       stateOf(event.sessionID).calls.set(id, { id, messageID, tool, codemode, input });
+      // A session that goes on working was not stopped.
+      stoppedByAgent.delete(event.sessionID);
       for (const target of stopTargets(tool, input)) {
         stoppedByAgent.add(target);
       }

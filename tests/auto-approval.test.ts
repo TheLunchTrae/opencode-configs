@@ -995,6 +995,11 @@ describe('auto-approval plugin', () => {
           await act({ tool: 'opencode_session_interrupt', input, effect: 'allow' });
           await say('Go on.', { sessionID: 'child' });
         },
+        // `cancel` succeeds without stopping anything when the ID is not the caller's own background work.
+        'the child session goes on working': async ({ act, shell }) => {
+          await act({ tool: 'cancel', input: { ids: ['child'] }, effect: 'allow', sessionID: 'child' });
+          await shell('git status', { effect: 'allow', sessionID: 'child' });
+        },
         'the call failed': ({ act }) =>
           act({ tool: 'opencode_session_interrupt', input, effect: 'allow', status: 'error' }),
         'the call does not stop a session': ({ act }) => act({ tool: 'opencode_session_get', input, effect: 'allow' }),
