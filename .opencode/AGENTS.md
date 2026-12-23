@@ -335,7 +335,7 @@ These limits are in code, because a model can be wrong or misled:
 - Only an `ask` can change, and only to `allow`.
   Deny rules run before the hook, so the model never sees a denied action.
 - An error, a timeout, an answer other than yes, or anything the user says or declines during a judgment
-  keeps the prompt.
+  keeps the prompt. So does a message from another agent or program, but not a report such as a task result.
 - The prompts of subagent sessions and of the memory maintenance session look like the user's, but the user did not
   write them. Those sessions and forks of them always ask.
 - A request without a running tool call asks, and so does a session without a message that the user typed.
@@ -386,7 +386,8 @@ The model judges the whole tool call, which the agent wrote, so the prompt tells
 The call comes from `execute.before`, because other plugins can still change the stored input.
 A Code Mode request names its script, so the model sees the script with its running and finished calls.
 One call can raise several requests, such as `external_directory` and then `shell`. Each is judged.
-Access to a folder also covers the folders inside it for the rest of the call, until the user says something.
+Access to a folder also covers the folders inside it for the rest of the call,
+until the user, another agent, or a program sends a message.
 The request for `../notes.txt` names the whole parent folder.
 So a root, a folder that holds the project or the home folder, and a path on another machine or a network share
 cover only themselves.
