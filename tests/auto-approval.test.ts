@@ -10,7 +10,7 @@ import { linesOf, startConversation } from './approval-conversation.ts';
 const push = { input: { command: 'git push origin topic' } };
 const folderAccess = (resource: string) => ({
   tool: 'read',
-  input: { path: resource.replace('*', 'notes.txt') },
+  input: { path: resource.replace(/\*$/, 'notes.txt') },
   permission: 'external_directory',
   resources: [resource],
 });
