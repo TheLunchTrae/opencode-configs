@@ -123,8 +123,17 @@ export const approvalFixture = async (
         return list.data;
       };
       return {
-        prompt: (text: string) =>
-          api('session.prompt', '--param', `sessionID=${created.data.id}`, '-d', JSON.stringify({ text })),
+        /** Sends a message, and returns its ID. */
+        prompt: async (text: string, delivery: 'steer' | 'queue' = 'steer') => {
+          const body = JSON.stringify({ text, delivery });
+          const sent = await api('session.prompt', '--param', `sessionID=${created.data.id}`, '-d', body);
+          return (sent as { data: { id: string } }).data.id;
+        },
+        /** Undoes a message and the later ones. OpenCode refuses this while the session works. */
+        undo: (messageID: string) =>
+          api('POST', `${session}/revert/stage`, '-d', JSON.stringify({ messageID, files: false })),
+        /** Takes a message out of the queue. */
+        cancel: (messageID: string) => api('DELETE', `${session}/inbox/${messageID}`),
         interrupt: () => api('session.interrupt', '--param', `sessionID=${created.data.id}`),
         /** Waits for a request that asks the user about `command`, and returns its ID. */
         asked: (command: string) =>
