@@ -33,6 +33,13 @@ export const until = async <Value>(read: () => Promise<Value | undefined> | Valu
   throw new Error('Timed out');
 };
 
+const textOf = (content: unknown): string =>
+  typeof content === 'string'
+    ? content
+    : Array.isArray(content)
+      ? (content as { text?: string }[]).map(({ text = '' }) => text).join('')
+      : '';
+
 /** A project whose `origin` is a local bare repository, under the repository's own permission rules. */
 export const approvalFixture = async (
   t: TestContext,
@@ -77,19 +84,20 @@ export const approvalFixture = async (
     provider,
     /** True while the project file that the scripted calls remove is still there. */
     kept: () => existsSync(old),
-    /** The requests that asked the model to judge an action other than a push. */
+    exists: (name: string) => existsSync(join(fixture.project, name)),
+    /** The prompts that asked the model to judge an action, oldest first. */
     judged: () =>
       provider.requests
-        .map((request) => JSON.stringify(request.messages))
-        .filter((messages) => messages.includes("needs the user's approval")),
+        .map(({ messages }) => textOf(messages.at(-1)?.content))
+        .filter((text) => text.startsWith("A coding agent wants to take an action that needs its user's approval.")),
     // Without `--auto`, a run rejects every request that still asks.
     run: (prompt: string) => fixture.run(prompt, { OTHER: other }, [], { auto: false }),
     pushed: () => git(fixture.root, '--git-dir', remote, 'rev-parse', '--verify', 'topic').status === 0,
     /**
      * Starts an OpenCode server in the project. Unlike a run, it waits for the user's reply to a request that asks,
-     * and one session can be interrupted and woken.
+     * and one session can be interrupted and woken. `isSubagent` puts that session below another one.
      */
-    serve: async () => {
+    serve: async (isSubagent = false) => {
       const port = await freePort();
       const child = spawn(nativeBinary(), ['serve', '--hostname', '127.0.0.1', '--port', String(port)], {
         cwd: fixture.project,
@@ -110,38 +118,63 @@ export const approvalFixture = async (
         );
         return stdout.trim() === '' ? undefined : (JSON.parse(stdout) as unknown);
       };
-      const created = (await api(
-        'session.create',
-        '-d',
-        JSON.stringify({ location: { directory: fixture.project } }),
-      )) as {
-        data: { id: string };
+      const create = async (parentID?: string) => {
+        const body = JSON.stringify({ parentID, location: { directory: fixture.project } });
+        return ((await api('session.create', '-d', body)) as { data: { id: string } }).data.id;
       };
-      const session = `/api/session/${created.data.id}`;
+      const sessionID = await create(isSubagent ? await create() : undefined);
+      const session = `/api/session/${sessionID}`;
       const pending = async () => {
-        const list = (await api('GET', `${session}/permission`)) as { data: { id: string; resources: string[] }[] };
+        const list = (await api('GET', `${session}/permission`)) as {
+          data: { id: string; resources: string[] }[];
+        };
         return list.data;
       };
       return {
         /** Sends a message, and returns its ID. */
         prompt: async (text: string, delivery: 'steer' | 'queue' = 'steer') => {
           const body = JSON.stringify({ text, delivery });
-          const sent = await api('session.prompt', '--param', `sessionID=${created.data.id}`, '-d', body);
+          const sent = await api('session.prompt', '--param', `sessionID=${sessionID}`, '-d', body);
           return (sent as { data: { id: string } }).data.id;
         },
         /** Undoes a message and the later ones. OpenCode refuses this while the session works. */
         undo: (messageID: string) =>
           api('POST', `${session}/revert/stage`, '-d', JSON.stringify({ messageID, files: false })),
+        /** Makes the last undo final, as the terminal does before it sends the next message. */
+        confirmUndo: () => api('POST', `${session}/revert/commit`, '-d', '{}'),
         /** Takes back the last undo. */
         restore: () => api('DELETE', `${session}/revert`),
         /** Takes a message out of the queue. */
         cancel: (messageID: string) => api('DELETE', `${session}/inbox/${messageID}`),
-        interrupt: () => api('session.interrupt', '--param', `sessionID=${created.data.id}`),
+        /** Replaces the conversation with a summary, which the model writes. */
+        compact: () => api('POST', `${session}/compact`, '-d', '{}'),
+        /** The number of times that the session finished its work. */
+        finished: async () => {
+          const list = (await api('GET', `${session}/message`)) as { data: { type: string }[] };
+          return list.data.filter(({ type }) => type === 'idle').length;
+        },
+        /** Waits for a question of the agent, and answers it. */
+        answer: async (value: string) => {
+          const form = await until(async () => {
+            const { data } = (await api('GET', `${session}/form`)) as {
+              data: { id: string; fields: { key: string }[] }[];
+            };
+            return data.at(0);
+          });
+          const answer = Object.fromEntries(form.fields.map(({ key }) => [key, value]));
+          await api('POST', `${session}/form/${form.id}/reply`, '-d', JSON.stringify({ answer }));
+        },
+        interrupt: () => api('session.interrupt', '--param', `sessionID=${sessionID}`),
         /** Waits for a request that asks the user about `command`, and returns its ID. */
         asked: (command: string) =>
           until(async () => (await pending()).find(({ resources }) => resources.includes(command))?.id),
-        reject: (requestID: string) =>
-          api('POST', `${session}/permission/${requestID}/reply`, '-d', JSON.stringify({ decision: 'reject' })),
+        reject: (requestID: string, message?: string) =>
+          api(
+            'POST',
+            `${session}/permission/${requestID}/reply`,
+            '-d',
+            JSON.stringify({ decision: 'reject', message }),
+          ),
       };
     },
   };
