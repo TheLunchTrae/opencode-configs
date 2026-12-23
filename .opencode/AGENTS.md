@@ -367,7 +367,8 @@ Each line tells the model who wrote it, and only the user's lines can request so
   It reads the session when the user sends a message, when a summary is prepared, and for each judgment.
   After a restart, in a fork of a compacted session, and after a session moved to another directory,
   the model sees the summary instead, so an older request then no longer counts.
-- `session.inbox.enqueued` adds messages that the agent has not received yet, because they can withdraw a request.
+- `session.inbox.enqueued` adds messages and goals that the agent has not received yet,
+  because they can withdraw a request.
   The `prompt` hook cannot add them, because it also runs for prompts that OpenCode refuses.
 - An undo removes a message from the list, and so does a compaction. The time at which the agent received the message
   tells them apart. The time at which the user sent it does not, because a message can wait during a compaction.
@@ -392,7 +393,7 @@ cover only themselves.
 
 Known limits: pasted text, the text of a custom command, and the text of an MCP prompt command, which a third party
 writes, are part of the user's message. Only the model's instructions separate such text from their own words.
-A plain `/goal` is not the user's message.
+A plain `/goal` is not the user's message, so it can limit an action but not request one.
 An agent that calls the OpenCode server directly from the shell is not detected.
 The repository state is that of the project directory, also when the command works in another one.
 The prompt tells the model so. Git settings and hooks, which can change what a push does, are not shown.

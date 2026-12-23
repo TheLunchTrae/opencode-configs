@@ -192,19 +192,26 @@ const describeStoredCall = (messageID: string, { id: callID, name: tool, state, 
   );
 };
 
+/** Describes a message to the agent, also one that still waits. */
+const describePrompt = (
+  type: 'user' | 'synthetic',
+  { text, description, metadata }: Readonly<Record<string, unknown>>,
+): Pick<Entry, 'line' | 'isReport'> => {
+  if (type === 'user') {
+    // Prompts that the user types have no metadata. OpenCode marks prompts from an agent or another program with it.
+    return { line: { from: metadata === undefined ? 'user' : 'program', text } };
+  }
+  // The user typed the goal. OpenCode repeats it, without a description, each time the agent goes on.
+  return isRecord(metadata) && metadata.source === 'goal' && description !== undefined
+    ? { line: { from: 'program', text } }
+    : { line: { from: 'program', text: shorten(String(text), 1000) }, isReport: true };
+};
+
 const describeMessage = (message: Message): Entry[] => {
   const { id } = message;
   const time = message.time.created;
-  if (message.type === 'user') {
-    // Prompts that the user types have no metadata. OpenCode marks prompts from an agent or another program with it.
-    return [{ id, time, line: { from: message.metadata === undefined ? 'user' : 'program', text: message.text } }];
-  }
-  if (message.type === 'synthetic') {
-    // The user typed the goal. OpenCode repeats it, without a description, each time the agent goes on.
-    if (message.metadata?.source === 'goal' && message.description !== undefined) {
-      return [{ id, time, line: { from: 'program', text: message.text } }];
-    }
-    return [{ id, time, line: { from: 'program', text: shorten(message.text, 1000) }, isReport: true }];
+  if (message.type === 'user' || message.type === 'synthetic') {
+    return [{ id, time, ...describePrompt(message.type, { ...message }) }];
   }
   if (message.type === 'idle' && message.outcome !== 'succeeded') {
     return [{ id, time, line: { event: `the work ${message.outcome === 'failed' ? 'failed' : 'was interrupted'}` } }];
@@ -246,11 +253,16 @@ const keepRepliedTo = (entries: readonly Entry[]): Entry[] => {
     .toReversed();
 };
 
-/** What can withdraw a request: the user's words, what they declined, and an interruption. */
+/** What can withdraw a request: messages, goals, what the user answered or declined, and an interruption. */
 const saidIn = (entries: readonly Entry[]): string =>
   toJson(
     entries
-      .filter(({ line }) => (line.from === 'user' && line.approved === undefined) || line.event !== undefined)
+      .filter(
+        ({ line, isReport }) =>
+          (line.from === 'user' && line.approved === undefined) ||
+          (line.from === 'program' && isReport !== true) ||
+          line.event !== undefined,
+      )
       .map(({ line }) => line),
   );
 
@@ -512,7 +524,7 @@ export default Plugin.define({
         }
         const receivedAt = message.time.created;
         const time = known?.time ?? receivedAt;
-        if (message.type === 'user') {
+        if (message.type === 'user' || message.type === 'synthetic') {
           entries = entries.map((entry) => ({ ...entry, time }));
         }
         messages.set(id, { time, receivedAt, entries, listedWith: compactedAt });
@@ -619,11 +631,11 @@ export default Plugin.define({
           if (message !== undefined) {
             messages.set(id, { ...message, receivedAt: message.receivedAt ?? time });
           }
-        } else if (isRecord(data.item) && data.item.type === 'user' && isRecord(data.item.payload)) {
-          const { text, metadata } = data.item.payload;
-          if (metadata === undefined && message === undefined) {
-            const entries = [{ id, time, line: { from: 'user', text } }] as const;
-            messages.set(id, { time, entries, listedWith: -1 });
+        } else if (message === undefined && isRecord(data.item) && isRecord(data.item.payload)) {
+          const { type: kind, payload } = data.item;
+          const described = kind === 'user' || kind === 'synthetic' ? describePrompt(kind, payload) : undefined;
+          if (described !== undefined && described.isReport !== true) {
+            messages.set(id, { time, entries: [{ id, time, ...described }], listedWith: -1 });
           }
         }
       }
